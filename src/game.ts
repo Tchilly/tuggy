@@ -5,6 +5,7 @@ import { animalDef } from './creatures';
 import { Sound } from './audio';
 import { Creature, drive, statue, trimGeometry, type CreatureDef } from './creature';
 import { forge, ready } from './forge';
+import { DRILLS, Gymnasium, type DrillInfo } from './gymnasium';
 import { Fx } from './fx';
 import { humanDef, JANNE, MARKS, drawMark, outfitOf, profileDef, profileScale, type Hair, type Outfit } from './human';
 import { Jungle, podiumPos } from './jungle';
@@ -12,7 +13,8 @@ import { Beast, CpuDriver, MATCH_TIME, Puller, TugSim, WIN_DIST, statsOf, type P
 import { STAT_INFO, STAT_NEED, addXp, fmt, applyTraining, loadSave, matchXp, muscleOf, newSave, powerOf, storeSave, titleOf, xpNeed, type Profile, type StatId } from './progress';
 import { COOP_FACTOR, PER_SEASON, ROSTER, SEASONS, type AnimalInfo } from './roster';
 import { Rope } from './rope';
-import { HangDrill, LiftDrill, RunDrill, type Dir, type Drill } from './training';
+import { SONGS, type Song } from './songs';
+import { ClimbDrill, DrumDrill, JumpDrill, RunDrill, type Dir, type Drill } from './training';
 import { bar, button, drawDrill, h, miniCanvas } from './ui';
 
 type Mode = 'solo' | 'coop' | 'duel' | 'cpu';
@@ -24,11 +26,6 @@ const MAP: Record<string, [0 | 1, 'l' | 'r' | 'brace' | 'heave']> = {
   KeyA: [0, 'l'], KeyD: [0, 'r'], KeyS: [0, 'brace'], KeyW: [0, 'heave'],
   ArrowLeft: [1, 'l'], ArrowRight: [1, 'r'], ArrowDown: [1, 'brace'], ArrowUp: [1, 'heave'],
 };
-const DRILLS: { stat: StatId; name: string; how: string }[] = [
-  { stat: 'str', name: 'Lyft stocken', how: 'Spamma vänster och höger så snabbt du kan. Varje lyft blir tyngre.' },
-  { stat: 'grip', name: 'Häng i stången', how: 'Vinden knuffar dig. Tryck åt motsatt håll och stanna i mitten.' },
-  { stat: 'end', name: 'Spring på stocken', how: 'Tryck rätt tangent när bollen faller ner i ringen. Det går fortare och fortare.' },
-];
 
 interface Panel { el: HTMLElement; l: HTMLElement; r: HTMLElement; s: HTMLElement; w: HTMLElement; sta: HTMLElement; adr: HTMLElement; staI: HTMLElement; adrI: HTMLElement }
 
@@ -46,13 +43,13 @@ export class Game {
   sim?: TugSim; private cpu?: CpuDriver; private info?: AnimalInfo; private level = 1; private fair = false;
   private held = new Set<string>(); private count = 0; private endT = 0; private panels: Panel[] = []; private hud: Record<string, HTMLElement> = {};
   private camGoal = { p: new THREE.Vector3(0, 2, 12), l: new THREE.Vector3(0, 1.2, 0) }; private camLook = new THREE.Vector3(0, 1.2, 0);
-  drills: Drill[] = []; private minis: HTMLCanvasElement[] = []; private drillIdx = 0; private trainees = [0]; private phaseB = [0, 0];
+  drills: Drill[] = []; private minis: HTMLCanvasElement[] = []; private drill: DrillInfo = DRILLS[0]; private song: Song = SONGS[0]; private stage!: Gymnasium; private trainees = [0];
   private score = [0, 0]; private lastBeast = ''; private creak = 0; private enter?: () => void; private esc?: () => void; private plates: { el: HTMLElement; p: THREE.Vector3 }[] = [];
 
   constructor(canvas: HTMLCanvasElement, private ui: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.sound.muted = this.save.muted;
+    this.sound.muted = !!this.save.quiet;
     addEventListener('resize', () => this.resize()); addEventListener('blur', () => this.held.clear());
     addEventListener('keydown', e => this.key(e)); addEventListener('keyup', e => this.held.delete(e.code)); addEventListener('pointerdown', () => this.sound.unlock());
   }
@@ -62,10 +59,10 @@ export class Game {
     const fill = h('i'); fill.style.width = '15%';
     this.show(h('div', 'screen load', h('h1', '', 'Tuggy'), h('div', 'track', fill), h('p', '', 'Djuren vaknar …')));
     const tick = () => new Promise<void>(res => setTimeout(res, 0)); await tick();
-    const bodies = forge(this.save.players.map(profileDef)); this.jungle = new Jungle(this.scene); fill.style.width = '70%'; await tick(); await bodies; fill.style.width = '100%';
+    const bodies = forge(this.save.players.map(profileDef)); this.jungle = new Jungle(this.scene); this.stage = new Gymnasium(this.jungle, this.fx, this.sound); fill.style.width = '70%'; await tick(); await bodies; fill.style.width = '100%';
     const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; this.scene.environmentIntensity = .22;
     this.scene.add(...this.rope.objects, this.fx.points, this.statues, this.cam); this.cam.add(this.jungle.frame);
-    this.resize(); this.home(); this.snapCam();
+    this.resize(); this.home(); this.snapCam(); this.sound.unlock();
     this.renderer.setAnimationLoop(t => this.frame(t));
   }
   private resize() { const w = innerWidth, hh = innerHeight; this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * this.quality); this.renderer.setSize(w, hh, false); this.cam.aspect = w / hh; this.cam.updateProjectionMatrix(); this.jungle?.fitFrame(this.cam); }
@@ -77,6 +74,7 @@ export class Game {
     const m = MAP[e.code]; if (m && this.phase !== 'menu') e.preventDefault();
     if (e.repeat) return;
     if (e.code === 'Escape') { this.esc?.(); return; }
+    if (e.code === 'KeyM') { this.toggleSound(); return; }
     if ((e.code === 'Enter' || e.code === 'Space') && this.enter && !(document.activeElement instanceof HTMLButtonElement)) { e.preventDefault(); this.enter(); return; }
     if (!m) return;
     this.held.add(e.code);
@@ -85,9 +83,12 @@ export class Game {
       const p = this.puller(m[0]); if (!p) return;
       if (dir) { if (p.press(dir)) this.sound.tap(m[0]); else if (!p.bracing) this.sound.miss(); }
       else if (m[1] === 'heave' && p.heave()) { this.sound.heave(); this.call('HIIIV!', 'good', 700); this.fx.shake = .25; }
-    } else if (this.phase === 'drill' && dir && this.count <= 0) {
-      const i = this.drills.length > 1 ? m[0] : 0, d = this.drills[i]; if (!d) return; d.press(dir);
-      if (d instanceof RunDrill) { if (d.last.t === d.time) d.last.q ? this.sound.hit(d.last.q) : this.sound.miss(); } else this.sound.tap(i);
+    } else if (this.phase === 'drill' && this.count <= 0) {
+      const i = this.drills.length > 1 ? m[0] : 0, d = this.drills[i]; if (!d || d.done) return;
+      if (d instanceof RunDrill) { d.tap(({ l: 0, brace: 1, heave: 2, r: 3 } as const)[m[1]]); if (!d.last.q) this.sound.tap(i); return; }
+      // i hinderbanan funkar även upp och ner
+      const way: Dir | 0 = dir || (d instanceof JumpDrill ? (m[1] === 'heave' ? 1 : -1) : 0); if (!way) return; const slip = d instanceof ClimbDrill ? d.slip : 0; d.press(way);
+      if (d instanceof ClimbDrill && d.slip > slip) this.sound.miss(); else if (!(d instanceof DrumDrill)) this.sound.tap(i);
     }
   }
   /** Ensam vid tangentbordet får använda båda tangentparen. */
@@ -96,8 +97,11 @@ export class Game {
 
   // ------------------------------------------------------------ skärmar
   private show(el: HTMLElement) { this.ui.replaceChildren(el); this.plates = []; this.enter = this.esc = undefined; this.held.clear(); }
+  private paintSound = () => {};
+  private toggleSound() { this.save.quiet = !this.save.quiet; this.sound.setMuted(this.save.quiet); if (!this.save.quiet) this.sound.level(); this.paintSound(); this.persist(); }
   private corner(back?: () => void) {
-    const m = button('pill', () => { this.save.muted = !this.save.muted; this.sound.setMuted(this.save.muted); m.textContent = this.save.muted ? 'Ljud av' : 'Ljud på'; this.persist(); }, this.save.muted ? 'Ljud av' : 'Ljud på');
+    // knappen säger vad som händer när man trycker, inte vilket läge det är
+    const m = button('pill sound', () => this.toggleSound()), paint = () => { const q = !!this.save.quiet; m.classList.toggle('off', q); m.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9z" fill="currentColor"/><path d="${q ? 'M16 9l6 6M22 9l-6 6' : 'M15.5 8.5a5 5 0 010 7M18 6a8.500 8.500 0 010 12'}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>${q ? 'Slå på ljudet' : 'Stäng av ljudet'}`; }; this.paintSound = paint; paint();
     let armed = false; const wipe: HTMLButtonElement = button('pill', () => { if (!armed) { armed = true; wipe.textContent = 'Radera allt? Klicka igen'; setTimeout(() => { armed = false; wipe.textContent = 'Börja om'; }, 3000); } else this.resetSave(); }, 'Börja om');
     return h('div', 'corner', !back && wipe, back && button('pill', () => { this.sound.click(); back(); }, 'Tillbaka'), m);
   }
@@ -168,11 +172,12 @@ export class Game {
   gym() {
     this.phase = 'menu'; this.clearActors(); this.jungle.show('gym'); this.jungle.setMood('day'); this.sound.intensity = 0; this.drills = [];
     if (this.mode === 'coop' || this.mode === 'duel') this.trainees = [0, 1];
-    this.setGymProps(-1); this.placeTrainees(-1); this.look(this.trainees.length > 1 ? 0 : -1.5, .75, 7.2);
+    this.placeTrainees(null); this.look(...this.stage.view);
     const paint = () => this.gym(), who = h('div', 'seg');
     for (const [t, v] of [['Spelare 1', [0]], ['Spelare 2', [1]], ['Båda samtidigt', [0, 1]]] as [string, number[]][]) { const b = button('', () => { this.sound.click(); if (v.length < 2) this.mode = 'solo'; this.trainees = v; paint(); }, t); b.setAttribute('aria-pressed', String(String(v) === String(this.trainees))); who.append(b); }
     this.show(h('div', 'screen sheet gym', this.corner(() => this.home()), h('header', '', h('div', '', h('h2', '', 'Träna'), h('p', '', 'Varje pass ger styrka och XP. Musklerna syns på kroppen.')), who),
-      h('div', 'drills', ...DRILLS.map((d, i) => button('card drill', () => { this.sound.click(); this.startDrill(i); }, h('h3', '', d.name), h('p', '', d.how), h('span', 'gain', `${STAT_INFO[d.stat].name}: ${STAT_INFO[d.stat].desc.toLowerCase()}`), ...this.trainees.map(k => h('div', 'who', h('span', '', NAMES[k]), h('span', '', `${STAT_INFO[d.stat].name} ${this.save.players[k].stats[d.stat]}`)))))),
+      h('div', 'drills', ...(['str', 'grip', 'end'] as StatId[]).map(st => h('div', 'card drillset', h('header', '', h('h3', '', STAT_INFO[st].name), h('span', '', this.trainees.map(k => this.save.players[k].stats[st]).join(' och '))), h('p', '', STAT_INFO[st].desc),
+        ...DRILLS.filter(d => d.stat === st).map(d => { const best = this.trainees.map(k => this.save.players[k].best?.[d.id]); return button('drill', () => { this.sound.click(); d.id === 'run' ? this.pickSong(d) : this.startDrill(d); }, h('b', '', d.name), h('span', '', d.short), h('em', '', best.some(b => b !== undefined) ? `Rekord ${best.map(b => b === undefined ? '–' : `${Math.round(b * 100)} %`).join(' och ')}` : 'Ny')); })))),
       h('div', 'foot', button('btn go', () => { this.sound.click(); if (this.mode !== 'coop') this.mode = 'solo'; this.ladder(); }, 'Till djuren'))));
     this.esc = () => this.home();
   }
@@ -200,6 +205,7 @@ export class Game {
   }
   private actor(def: CreatureDef, scale = 1) { const c = new Creature(def, scale); this.scene.add(c.root); c.onStep = p => { if (this.phase === 'pull') { this.fx.dust(p, 3, Math.min(2, def.height * .5)); if (def.height > 1.8 && !def.arms) { this.fx.shake = Math.max(this.fx.shake, .03 * def.height); this.sound.step_(); } } }; return c; }
   private clearActors() {
+    this.sound.playing = true; this.sound.stopSong();
     this.ticket++; this.party = 0; const old = [...this.players, ...(this.foe ? [this.foe] : []), ...this.crowd]; old.forEach(c => c.dispose()); this.players = []; this.foe = undefined; this.crowd = []; this.statues.clear(); this.prize?.removeFromParent(); this.prize = undefined; this.sim = undefined; this.cpu = undefined;
     trimGeometry(new Set([...this.save.players.map((p, i) => profileDef(p, i).id), ...this.bodies.map(b => b?.id ?? '')]), 36);
     for (const o of this.rope.objects) o.visible = false;
@@ -403,48 +409,37 @@ export class Game {
   private dropPrize(id: string) { const g = statue(animalDef(id), this.gold); this.fitStatue(g, 1.7, 1.5); const o = new THREE.Group(); o.add(g); o.position.set(-.75, 6, 1.1); o.userData.v = 0; this.scene.add(o); this.prize = o; this.sound.trophy(); }
 
   // ------------------------------------------------------------ träning
-  private setGymProps(kind: number) {
-    const both = this.trainees.length > 1, J = this.jungle; J.bars.visible = kind !== 0 && kind !== 2;
-    [0, 1].forEach(i => { const on = i === 0 || both; J.lifts[i].visible = on && kind === 0; J.runLogs[i].visible = on && kind === 2; J.runLogs[i].position.x = i ? 1.5 : -1.5; });
+  private pickSong(d: DrillInfo) {
+    const list = h('div', 'modes'); SONGS.forEach(s => { const best = this.trainees.map(k => this.save.players[k].best?.[`run-${s.id}`]); list.append(button('mode', () => { this.sound.click(); this.song = s; this.startDrill(d); }, h('b', '', s.name), h('span', '', `${s.by}. ${s.level}`), h('em', '', best.some(b => b !== undefined) ? best.map(b => b === undefined ? '–' : `${Math.round(b * 100)} %`).join(' och ') : 'Ny'))); });
+    this.show(h('div', 'screen home gate', h('h1', '', 'Välj låt'), h('p', 'lead', 'Fyra spår: vänster, ner, upp och höger. Spelare 1 har A, S, W och D. Spelare 2 har pilarna.'), list, h('div', 'foot', button('btn', () => { this.sound.click(); this.gym(); }, 'Tillbaka')), this.corner(() => this.gym()))); this.esc = () => this.gym();
   }
-  private placeTrainees(kind: number) {
-    this.players.forEach(c => c.dispose()); this.players = this.trainees.map(i => this.human(i));
-    this.players.forEach((c, i) => { c.yaw = [.85, 1.5, .4][kind] ?? 1.05; c.place(i ? 1.5 : -1.5, 0, 1); if (kind === 1) c.root.position.y = 2.75 - c.def.height * 1.02 * c.scale; if (kind === 2) c.root.position.y = .68; });
+  private placeTrainees(d: DrillInfo | null) {
+    this.stage.setup(d?.id ?? null, this.trainees.length); this.players.forEach(c => c.dispose()); this.players = this.trainees.map(i => this.human(i)); this.players.forEach((c, i) => this.stage.place(c, i));
   }
-  startDrill(kind: number) {
-    this.drillIdx = kind; this.setGymProps(kind); this.placeTrainees(kind); this.phase = 'drill'; this.count = 2.4; this.phaseB = [0, 0];
-    this.drills = this.trainees.map(() => kind === 0 ? new LiftDrill() : kind === 1 ? new HangDrill() : new RunDrill()); this.minis = this.drills.map(() => miniCanvas(kind === 2));
+  private drillLook() { const [x, y, d] = this.stage.view; this.look(x, y, Math.max(d, this.stage.span / (Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * this.cam.aspect))); }
+  startDrill(info: DrillInfo) {
+    this.drill = info; this.placeTrainees(info); this.phase = 'drill'; this.count = 2.4; const two = this.trainees.length > 1, tall = info.id === 'run';
+    this.sound.stopSong(); const seed = Math.random(); this.drills = this.trainees.map(() => { let s = Math.floor(seed * 2147483646) + 1; return tall ? new RunDrill(this.song) : info.make(() => (s = (s * 48271) % 2147483647) / 2147483647); }); this.minis = this.drills.map(() => miniCanvas(tall));
     const call = h('div', 'call'); this.hud = { call }; const el = h('div', 'screen hud', call, button('pill corner', () => { this.sound.click(); this.gym(); }, 'Avbryt (Esc)'));
-    this.minis.forEach((m, i) => { m.style.left = this.minis.length > 1 ? (i ? 'auto' : '3vw') : '50%'; if (this.minis.length > 1 && i) m.style.right = '3vw'; if (this.minis.length === 1) { if (kind === 2) m.style.left = 'calc(50% + 17vh)'; else m.style.transform = 'translateX(-50%)'; } el.append(m); });
-    this.show(el); this.esc = () => this.gym(); const wide = 6.8 / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * this.cam.aspect); this.look(this.trainees.length > 1 ? 0 : -1.5, .95, this.trainees.length > 1 ? Math.max(8, wide) : 7); this.call(DRILLS[kind].name, '', 1600, DRILLS[kind].how);
+    this.minis.forEach((m, i) => { if (two) m.style[i ? 'right' : 'left'] = '3vw'; else if (tall) m.style.left = 'calc(50% + 17vh)'; else { m.style.left = '50%'; m.style.transform = 'translateX(-50%)'; } el.append(m); });
+    this.show(el); this.esc = () => this.gym(); this.drillLook(); this.call(info.name, '', 2000, info.how);
   }
   private stepDrill(dt: number) {
     if (this.callT > 0 && (this.callT -= dt) <= 0) this.hud.call.replaceChildren();
-    if (this.count > 0) { this.count -= dt; if (this.count <= 0) { this.call('KÖR!', 'big good', 600); this.sound.count(true); } }
-    this.sound.intensity = .5;
-    this.drills.forEach((d, i) => {
-      const c = this.players[i], reps = d instanceof LiftDrill ? d.reps : 0, was = d.done; if (this.count <= 0) d.update(dt); const o = drive();
-      if (d instanceof LiftDrill) {
-        o.pose = 'lift'; o.a = d.repFlash > .5 ? 1 : d.lift; o.tug = d.pulse * .4; c.update(dt, o); const a = c.bones.haL.getWorldPosition(new THREE.Vector3()), b = c.bones.haR.getWorldPosition(new THREE.Vector3()), L = this.jungle.lifts[i]; L.position.lerpVectors(a, b, .5).add(new THREE.Vector3(.02, -.04, 0)); L.rotation.y = -c.yaw; if (d.repFlash > .97 && reps) { this.sound.hit(2); this.fx.spark(L.position, 0xffd23f, 10); this.fx.dust(c.root.position, 5); d.repFlash = .96; }
-        if (d.pulse > .9 && Math.random() < .3) this.fx.sweat(c.bones.head.getWorldPosition(new THREE.Vector3()));
-      } else if (d instanceof HangDrill) {
-        const bx = i ? 1.5 : -1.5;
-        if (d.fell) { c.root.position.y = Math.max(0, c.root.position.y - dt * 4); if (!was) { this.sound.miss(); setTimeout(() => this.fx.dust(c.root.position, 16, 1.4), 150); } c.root.rotation.z = 0; c.update(dt, drive()); }
-        else { o.pose = 'hang'; c.root.position.x = bx + d.x * .18; o.a = d.x; o.b = -d.x * .18; c.update(dt, o); }
-      } else if (d instanceof RunDrill) {
-        const n = d.beats.findIndex(b => b.t > d.time), prev = n > 0 ? d.beats[n - 1].t : d.time - .56, nx = n >= 0 ? d.beats[n].t : d.time + 1; const target = n < 0 ? d.beats.length : n + (d.time - prev) / Math.max(.2, nx - prev); if (this.count <= 0 && d.time > 1) this.phaseB[i] += (target - this.phaseB[i]) * Math.min(1, dt * 12);
-        o.pose = 'run'; o.b = this.phaseB[i]; c.update(dt, o); this.jungle.runLogs[i].rotation.y = this.phaseB[i] * 1.2;
-      }
-      drawDrill(this.minis[i], d, `${NAMES[this.trainees[i]]}`, this.drills.length > 1 && i ? ['←', '→'] : ['A', 'D']);
-    });
+    if (this.count > 0) { this.count -= dt; if (this.count <= 0) { this.call('KÖR!', 'big good', 600); if (this.drill.id === 'run') this.sound.playSong(this.song); else this.sound.count(true); } }
+    // trummorna ska höras, och dansspelet har egen musik
+    this.sound.intensity = .5; this.sound.playing = this.drill.id !== 'drum' && this.drill.id !== 'run';
+    const [a, b] = this.drills; if (a instanceof DrumDrill && b instanceof DrumDrill) { a.hold = b.round < a.round; b.hold = a.round < b.round; }
+    this.drills.forEach((d, i) => { this.stage.step(d, this.players[i], i, dt, this.count <= 0); drawDrill(this.minis[i], d, NAMES[this.trainees[i]], this.drills.length > 1 && i ? ['←', '→'] : ['A', 'D']); });
+    if (this.drill.id === 'climb') this.drillLook();
     if (this.drills.length && this.drills.every(d => d.done)) { this.endT += dt; if (this.endT > .9) this.drillResult(); } else this.endT = 0;
   }
   private drillResult() {
-    const k = DRILLS[this.drillIdx], rows: HTMLElement[] = []; let ups = 0;
-    this.trainees.forEach((i, j) => { const p = this.save.players[i], b = { level: p.level, xp: p.xp }, sc = this.drills[j].score, g = applyTraining(p, k.stat, sc); ups += g.levelUps; const w = sc > .9 ? 'Perfekt' : sc > .65 ? 'Starkt' : sc > .35 ? 'Bra kämpat' : 'En början'; rows.push(h('div', 'gainrow', h('div', '', h('span', '', `${NAMES[i]}: ${w}`), h('span', '', `${Math.round(sc * 100)} %`)), h('div', 'up', g.statUps ? `${STAT_INFO[k.stat].name} +${g.statUps} (nu ${p.stats[k.stat]})` : `${STAT_INFO[k.stat].name} ${p.statXp[k.stat]} av ${STAT_NEED}`)), this.gainRow(i, b, g.xp)); });
-    this.persist(); this.phase = 'menu'; this.drills = []; this.setGymProps(-1); this.placeTrainees(-1); this.players.forEach(c => { c.t = Math.random(); }); this.cheer = 2.4; ups ? this.sound.level() : this.sound.win(); if (ups) this.fx.confetti(this.trainees.length > 1 ? 0 : -1.5);
-    const again = () => { this.sound.click(); this.startDrill(this.drillIdx); };
-    this.show(h('div', 'screen result', h('div', 'card', h('h2', '', k.name), ...rows, h('div', 'foot', button('btn go', again, 'En gång till'), button('btn', () => { this.sound.click(); this.gym(); }, 'Annan övning'), button('btn', () => { this.sound.click(); if (this.mode !== 'coop') this.mode = 'solo'; this.ladder(); }, 'Till djuren'))))); this.look(this.trainees.length > 1 ? 1.4 : -.3, 1.05, 7);
+    const k = this.drill, rows: HTMLElement[] = [], sc2 = this.drills.map(d => d.score); let ups = 0;
+    this.trainees.forEach((i, j) => { const p = this.save.players[i], b = { level: p.level, xp: p.xp }, sc = this.drills[j].score, g = applyTraining(p, k.stat, sc), key = k.id === 'run' ? `run-${this.song.id}` : k.id, old = p.best?.[key] ?? 0, rec = sc > old && sc > 0; if (rec) p.best = { ...p.best, [key]: sc, ...(k.id === 'run' ? { run: Math.max(sc, p.best?.run ?? 0) } : {}) }; ups += g.levelUps; const w = sc > .9 ? 'Perfekt' : sc > .65 ? 'Starkt' : sc > .35 ? 'Bra kämpat' : 'En början'; rows.push(h('div', 'gainrow', h('div', '', h('span', '', `${NAMES[i]}: ${w}`), h('span', '', `${Math.round(sc * 100)} %${rec ? ', nytt rekord!' : ''}`)), h('div', 'up', g.statUps ? `${STAT_INFO[k.stat].name} +${g.statUps} (nu ${p.stats[k.stat]})` : `${STAT_INFO[k.stat].name} ${p.statXp[k.stat]} av ${STAT_NEED}`)), this.gainRow(i, b, g.xp)); });
+    this.persist(); this.phase = 'menu'; this.drills = []; this.sound.playing = true; this.sound.stopSong(); this.placeTrainees(null); this.players.forEach(c => { c.t = Math.random(); }); this.cheer = 2.4; ups ? this.sound.level() : this.sound.win(); if (ups) this.fx.confetti(this.trainees.length > 1 ? 0 : -1.5);
+    const again = () => { this.sound.click(); this.startDrill(this.drill); };
+    this.show(h('div', 'screen result', h('div', 'card', h('h2', '', k.id === 'run' ? this.song.name : k.name), sc2.length > 1 && h('p', '', Math.round(sc2[0] * 100) === Math.round(sc2[1] * 100) ? 'Oavgjort!' : `${NAMES[this.trainees[sc2[0] > sc2[1] ? 0 : 1]]} vann passet.`), ...rows, h('div', 'foot', button('btn go', again, 'En gång till'), k.id === 'run' && button('btn', () => { this.sound.click(); this.gym(); this.pickSong(k); }, 'Byt låt'), button('btn', () => { this.sound.click(); this.gym(); }, 'Annan övning'), button('btn', () => { this.sound.click(); if (this.mode !== 'coop') this.mode = 'solo'; this.ladder(); }, 'Till djuren'))))); this.look(this.trainees.length > 1 ? 1.4 : -.3, 1.05, 7);
     setTimeout(() => { if (this.phase === 'menu' && this.ui.querySelector('.result')) { this.enter = again; this.esc = () => this.gym(); } }, 700);
   }
   private cheer = 0;

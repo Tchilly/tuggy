@@ -26,7 +26,7 @@ export interface CreatureDef {
   outfit?: Outfit;
   grain: number; hide?: 'wrinkle' | 'scale' | 'skin'; relief?: number;
 }
-export type Pose = 'idle' | 'pull' | 'win' | 'lose' | 'lift' | 'hang' | 'run' | 'cheer';
+export type Pose = 'idle' | 'pull' | 'win' | 'lose' | 'lift' | 'hang' | 'run' | 'cheer' | 'climb' | 'carry' | 'drum';
 export interface Drive {
   pose: Pose; effort: number; tug: number; surge: number; windup: number; tired: number; brace: number;
   /** -1..1 eller 0..1, används av träningspassen */
@@ -152,7 +152,7 @@ export class Creature {
   private blink = 2; private blinkers: THREE.Object3D[] = [];
   private mud = 0;
   /** hjälpvärden som mjukas ut mellan lägen */
-  private s = { effort: 0, surge: 0, windup: 0, tired: 0, brace: 0, pull: 0, win: 0, lose: 0, lift: 0, hang: 0, run: 0, a: 0, b: 0, tug: 0 };
+  private s = { effort: 0, surge: 0, windup: 0, tired: 0, brace: 0, pull: 0, win: 0, lose: 0, lift: 0, hang: 0, run: 0, climb: 0, carry: 0, drum: 0, a: 0, b: 0, tug: 0 };
   grabF = new THREE.Vector3(); grabR = new THREE.Vector3(); anchorW = new THREE.Vector3();
   /** fötter som slirar just nu, för dammet */
   slide = 0;
@@ -225,7 +225,7 @@ export class Creature {
     const k = 1 - Math.exp(-dt * 9), ks = 1 - Math.exp(-dt * 6);
     const go = (key: keyof typeof s, v: number, kk = k) => { s[key] += (v - s[key]) * kk; };
     go('effort', d.effort); go('surge', d.surge); go('windup', d.windup); go('tired', d.tired); go('brace', d.brace);
-    go('pull', +(d.pose === 'pull'), ks); go('win', +(d.pose === 'win' || d.pose === 'cheer')); go('lose', +(d.pose === 'lose')); go('lift', +(d.pose === 'lift')); go('hang', +(d.pose === 'hang')); go('run', +(d.pose === 'run'));
+    go('pull', +(d.pose === 'pull'), ks); go('win', +(d.pose === 'win' || d.pose === 'cheer')); go('lose', +(d.pose === 'lose')); go('lift', +(d.pose === 'lift')); go('hang', +(d.pose === 'hang')); go('run', +(d.pose === 'run')); go('climb', +(d.pose === 'climb')); go('carry', +(d.pose === 'carry')); go('drum', +(d.pose === 'drum'));
     go('a', d.a, 1 - Math.exp(-dt * 16)); go('b', d.b, 1 - Math.exp(-dt * 12)); go('tug', d.tug, 1 - Math.exp(-dt * 26));
     const pull = s.pull, humanoid = this.arms.length > 0;
 
@@ -237,8 +237,11 @@ export class Creature {
     body.position.copy(rest.body);
     body.position.x += pull * (-def.stride * (0.25 + 0.35 * power + s.brace * 0.25) - s.tug * 0.03 * H + s.windup * 0.05 * H);
     body.position.y += breathe + jump - pull * def.crouch * (0.55 + 0.45 * power + s.brace * 0.7 + s.windup * 0.4);
+    // ducka: djupt böjda knän och framåtlutad rygg
+    const duck = s.run * Math.max(0, -s.a); body.position.y -= duck * 0.3 * H; body.position.x -= duck * 0.05 * H;
+    if (s.drum > 0.01) body.position.y -= s.drum * (0.03 + 0.02 * Math.max(s.a, s.b)) * H;
     if (s.lift > 0.01) body.position.y -= s.lift * (1 - s.a) * 0.09 * H;
-    body.rotation.set(0, 0, leanZ + s.win * Math.sin(t * 6) * 0.05);
+    body.rotation.set(0, 0, -duck * 0.75 - s.climb * 0.04 + leanZ + s.win * Math.sin(t * 6) * 0.05);
     if (pull > 0.01) body.rotation.x = pull * (Math.sin(t * 9) * 0.03 * power + s.surge * Math.sin(t * 21) * 0.05);
 
     // ---- huvud
@@ -292,9 +295,12 @@ export class Creature {
       }
       if (s.lift > 0.3) home.z *= 1.5;
       this.toWorld(home);
-      if (s.run > 0.3) {
+      if (s.climb > 0.3) {
+        const ph = this.d.b * Math.PI + i * Math.PI; home.set(0.13 * def.height, l.rest.y + (0.13 + 0.06 * Math.cos(ph)) * def.height, l.rest.z * 0.55); this.toWorld(home); l.planted.copy(home); this.solve(l, home); return;
+      }
+      if (s.run > 0.3 || (s.carry > 0.3 && Math.abs(this.d.a) > 0.06)) {
         const ph = t * 0 + this.d.b * Math.PI + i * Math.PI;
-        home.x += fx * Math.cos(ph) * 0.3 * sc; home.y = y0 + (l.rest.y + Math.max(0, Math.sin(ph)) * 0.32) * sc;
+        home.x += fx * Math.cos(ph) * (s.carry > 0.3 ? 0.16 : 0.3) * sc; home.y = y0 + (l.rest.y + Math.max(0, Math.sin(ph)) * 0.32) * sc;
         l.planted.copy(home); l.step = 1; this.solve(l, home); return;
       }
       if (s.hang > 0.3) {
@@ -349,6 +355,9 @@ export class Creature {
         tgt.lerp(this.toWorld(alt.set(H * (0.27 - 0.2 * e), H * (0.44 + 0.62 * e) + off.y * 0.4, side * H * (0.17 + 0.03 * e))), s.lift);
       }
       if (s.hang > 0.01) { alt.set(this.root.position.x, 0, 0); this.toWorld(alt.set(0, H * 1.02, side * H * 0.17)); alt.x = this.root.position.x + this.d.b + 0; tgt.lerp(alt, s.hang); }
+      if (s.climb > 0.01) { const ph = this.d.b * Math.PI + (side > 0 ? Math.PI : 0); tgt.lerp(this.toWorld(alt.set(0.145 * H, H * (0.9 + 0.09 * Math.cos(ph)) - this.d.tug * 0.1 * H, side * 0.025 * H)), s.climb); }
+      if (s.carry > 0.01) tgt.lerp(this.toWorld(alt.set(0.24 * H, H * (0.52 - 0.1 * this.d.tug), side * H * 0.15)), s.carry);
+      if (s.drum > 0.01) tgt.lerp(this.toWorld(alt.set(0.24 * H, H * (0.62 - 0.155 * (side > 0 ? s.a : s.b)), side * H * 0.18)), s.drum);
       if (s.run > 0.01) { const ph = this.d.b * Math.PI + (side > 0 ? Math.PI : 0); tgt.lerp(this.toWorld(alt.set(H * (0.08 + 0.17 * Math.cos(ph)), H * (0.56 + 0.06 * Math.cos(ph)), side * H * 0.17)), s.run); }
       if (s.lose > 0.01) tgt.lerp(this.toWorld(alt.set(0.22 * H, H * 0.55, side * H * 0.34)), s.lose);
       this.solve(l, tgt, false);

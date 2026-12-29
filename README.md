@@ -25,7 +25,7 @@ npm run dev
 | Spelare 2 | ← / → | ↓ | ↑ |
 
 - Den som spelar ensam kan använda båda uppsättningarna.
-- Esc backar och Enter går vidare. I exe-versionen växlar F11 helskärm.
+- Esc backar, Enter går vidare och M stänger av eller slår på ljudet. I exe-versionen växlar F11 helskärm.
 
 ## Så funkar det
 
@@ -46,11 +46,15 @@ npm run dev
 
 ### Träning
 
-| Övning | Ger | Gör så här |
-|---|---|---|
-| Lyft stocken | Styrka: hårdare ryck | Spamma vänster och höger |
-| Häng i stången | Grepp: motståndarens ryck biter mindre | Parera vinden och stanna i mitten |
-| Spring på stocken | Uthållighet: du orkar längre | Tryck när bollen är i ringen |
+Nio övningar, tre per egenskap. Två spelare kan träna samtidigt på exakt samma bana.
+
+| Ger | Övningar |
+|---|---|
+| Styrka: hårdare ryck | Lyft stocken, Slå på klockan, Håll vikten |
+| Grepp: motståndarens ryck biter mindre | Häng i stången, Klättra i lianen, Fånga frukten |
+| Uthållighet: du orkar längre | Spring på stocken, Hinderbanan, Härma trumman |
+
+"Spring på stocken" är ett dansspel med fyra spår. Spelare 1 har A, S, W, D och spelare 2 har ←, ↓, ↑, →. Låtarna är Djungeldisko och Rymdräven, skrivna för spelet, samt chip-versioner av I bergakungens sal (Edvard Grieg) och Can-can (Jacques Offenbach), som båda är fria från upphovsrätt.
 
 Både matcher och träning ger XP. Du får XP även när du förlorar.
 
@@ -87,6 +91,8 @@ Välj tröja, mönster, märke, färger, byxor, frisyr, hud och pannband för va
 | `src/roster.ts` | Teman och motståndare: ordning, styrka, specialattacker och läten |
 | `src/progress.ts` | Levels, XP, egenskaper och sparning |
 | `src/match.ts`, `src/training.ts` | Regler för matcher och träning, utan grafik |
+| `src/gymnasium.ts` | Övningslistan och träningens 3D-del |
+| `src/songs.ts` | Dansspelets låtar och notbanor |
 | `src/game.ts` | Skärmar, kamera och spelflöde |
 | `src/ui.ts`, `src/style.css` | Träningspaneler och utseende på menyer |
 | `src/animals.ts`, `src/dinos.ts`, `src/monsters.ts` | Formerna för de tre temanas figurer |

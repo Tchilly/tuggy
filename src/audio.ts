@@ -1,14 +1,16 @@
+import { LEAD, beatsOf, chord, clock, notesOf, type Song } from './songs';
+
 // Allt ljud syntetiseras i webbläsaren: djungeltrummor, marimba, vrål och plask.
 export class Sound {
   private ctx?: AudioContext; private out!: GainNode; private music!: GainNode; private noise!: AudioBuffer; private next = 0; private step = 0;
   muted = false; intensity = 0; playing = true;
-  /** Måste kallas från ett klick eller tangenttryck. */
+  /** Startar ljudet. Webbläsare väntar med det till första klicket, exe-versionen gör det direkt. */
   unlock() {
     if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
     const c = (this.ctx = new AudioContext()); this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : .8; const comp = c.createDynamicsCompressor(); this.out.connect(comp).connect(c.destination);
     this.music = c.createGain(); this.music.gain.value = .42; this.music.connect(this.out);
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    this.next = c.currentTime + .1; setInterval(() => this.schedule(), 40);
+    if (c.state === 'suspended') void c.resume(); this.next = c.currentTime + .1; setInterval(() => this.schedule(), 40);
   }
   setMuted(m: boolean) { this.muted = m; if (this.ctx) this.out.gain.setTargetAtTime(m ? 0 : .8, this.ctx.currentTime, .03); }
   private env(t: number, a: number, d: number, v: number, to: AudioNode) { const g = this.ctx!.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(.0006, t + a + d); g.connect(to); return g; }
@@ -36,6 +38,27 @@ export class Sound {
   tap(p = 0) { if (!this.ok()) return; this.hiss(this.t, .05, .16, 420 + p * 140 + Math.random() * 60, 3); }
   miss() { if (this.ok()) this.tone(140, this.t, .12, .2, 'square', 90); }
   step_() { if (this.ok()) this.hiss(this.t, .08, .1, 260, 1, 'lowpass', 120); }
+  /** Spelar en 8-bitslåt: två pulsvågor, triangelbas och brustrummor. */
+  private song?: { bus: GainNode; at: number }; private pulse?: PeriodicWave;
+  playSong(s: Song) {
+    this.stopSong(); if (!this.ok()) return; const c = this.ctx!, bus = c.createGain(); bus.gain.value = .62; bus.connect(this.out); const at = c.currentTime + .05, T0 = at + LEAD, beat = clock(s), N = beatsOf(s), hz = (m: number) => 440 * 2 ** ((m - 69) / 12); this.song = { bus, at };
+    if (!this.pulse) { const n = 24, re = new Float32Array(n), im = new Float32Array(n); for (let k = 1; k < n; k++) im[k] = (2 / (k * Math.PI)) * Math.sin(k * Math.PI * .25); this.pulse = c.createPeriodicWave(re, im); }
+    const blip = (f: number, t: number, d: number, v: number, type: OscillatorType | 'pulse', slide = f) => { const o = c.createOscillator(), g = c.createGain(); if (type === 'pulse') o.setPeriodicWave(this.pulse!); else o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== f) o.frequency.exponentialRampToValueAtTime(slide, t + d); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .004); g.gain.setValueAtTime(v * .8, t + d * .6); g.gain.linearRampToValueAtTime(0, t + d); o.connect(g).connect(bus); o.start(t); o.stop(t + d + .02); };
+    for (let k = 1; k < 4; k++) blip(k > 1 ? 880 : 1320, T0 - (4 - k) * beat(1), .06, .22, 'square');
+    for (const n of notesOf(s)) { const d = Math.min(n.len * .9, .9); blip(hz(n.midi), T0 + n.t, d, .26, 'pulse'); blip(hz(n.midi) * 1.004, T0 + n.t + beat(.25), d * .8, .07, 'pulse'); }
+    const ch = s.chords.split(' ').map(chord);
+    for (let b = 0; b < N; b += .5) { const t = T0 + beat(b), d = beat(b + .5) - beat(b), q = ch[Math.min(ch.length - 1, Math.floor(b / 4))], k = b * 2 % 8; blip(hz(q.root + (k % 2 ? 12 : 0)), t, d * .85, .42, 'triangle'); for (let a = 0; a < 2; a++) blip(hz(q.tones[(k + a) % 3]), t + d * a / 2, d * .4, .055, 'square');
+      if (b % 1 === 0) { if (b % 2 === 0) blip(150, t, .12, .6, 'sine', 45); else this.hiss(t, .13, .34, 1800, .7, 'bandpass', 900, bus); } this.hiss(t, .03, b % 1 ? .13 : .07, 8000, .8, 'highpass', 8000, bus); }
+    const end = T0 + beat(N); for (const m of ch.at(-1)!.tones) blip(hz(m), end, .5, .14, 'pulse');
+  }
+  stopSong() { const s = this.song; if (!s) return; this.song = undefined; s.bus.gain.setTargetAtTime(0, this.ctx!.currentTime, .03); setTimeout(() => s.bus.disconnect(), 250); }
+  /** Var i låten vi hör just nu, eller undefined om ljudet inte är igång. */
+  get songTime() { return this.song && this.ok() ? this.ctx!.currentTime - this.song.at - (this.ctx!.outputLatency || 0) : undefined; }
+
+  /** Träningsplatsens ljud. */
+  drum(d: -1 | 1) { if (this.ok()) { const f = d < 0 ? 120 : 215; this.tone(f * 1.5, this.t, .28, .75, 'sine', f); this.hiss(this.t, .05, .25, d < 0 ? 900 : 1700, 1); } }
+  thump() { if (this.ok()) { this.tone(120, this.t, .25, .8, 'sine', 45); this.hiss(this.t, .1, .4, 700, 1, 'lowpass', 200); } }
+  bell() { if (this.ok()) for (const [k, v] of [[1, .3], [2.01, .16], [2.99, .1], [4.2, .05]]) this.tone(784 * k, this.t, 1.3 / k + .3, v, 'sine'); }
   creak() { if (this.ok()) { const f = 90 + Math.random() * 60; this.tone(f, this.t, .25, .05, 'sawtooth', f * 1.35); } }
   click() { if (this.ok()) { this.tone(520, this.t, .07, .2, 'triangle', 780); } }
   hit(q: number) { if (this.ok()) { const f = q > 1 ? 880 : 660; this.tone(f, this.t, .14, .22, 'triangle', f); } }

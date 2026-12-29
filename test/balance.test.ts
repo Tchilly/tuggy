@@ -65,8 +65,8 @@ describe('träningspass', () => {
     const hang2 = new HangDrill(rng(2));
     for (let i = 0; !hang2.done; i++) { if (i % 9 === 0) { const a = hang2.x + hang2.v * .5; if (Math.abs(a) > .1) hang2.press(a > 0 ? -1 : 1); } hang2.update(1 / 60); }
     expect(hang2.score).toBe(1);
-    const run = new RunDrill(rng(5));
-    while (!run.done) { const b = run.beats.find(b => !b.hit); if (b && run.time >= b.t) run.press(b.d); run.update(1 / 60); }
+    const run = new RunDrill();
+    while (!run.done) { for (const b of run.beats) if (!b.hit && run.time >= b.t) run.tap(b.lane); run.update(1 / 60); }
     expect(run.score).toBe(1);
   });
 });

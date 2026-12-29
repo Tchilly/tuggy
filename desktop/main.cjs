@@ -21,7 +21,7 @@ else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    win = new BrowserWindow({ width: 1280, height: 760, minWidth: 900, minHeight: 600, show: false, backgroundColor: '#14210f', title: 'Tuggy', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    win = new BrowserWindow({ width: 1280, height: 760, minWidth: 900, minHeight: 600, show: false, backgroundColor: '#14210f', title: 'Tuggy', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
     win.once('ready-to-show', () => { win.maximize(); win.show(); });
     win.webContents.on('before-input-event', (e, k) => {
       if (k.type === 'keyDown' && k.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }

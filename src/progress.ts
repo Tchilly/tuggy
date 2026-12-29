@@ -10,6 +10,8 @@ import type { Outfit } from './human';
 
 export interface Profile {
   outfit?: Partial<Outfit>;
+  /** bästa resultat per övning, 0..1 */
+  best?: Record<string, number>;
   level: number;
   xp: number;
   stats: Record<StatId, number>;
@@ -21,7 +23,8 @@ export interface Save {
   players: [Profile, Profile];
   /** djur-id -> bästa tid i sekunder */
   trophies: Record<string, number>;
-  muted: boolean;
+  /** ljudet avstängt av spelaren (ersätter gamla fältet muted, som var lätt att slå av av misstag) */
+  quiet?: boolean;
 }
 
 export const MAX_LEVEL = 99;
@@ -30,7 +33,7 @@ export const STAT_NEED = 100;
 export const newProfile = (): Profile => ({
   level: 1, xp: 0, stats: { str: 1, grip: 1, end: 1 }, statXp: { str: 0, grip: 0, end: 0 }, wins: 0,
 });
-export const newSave = (): Save => ({ v: 1, players: [newProfile(), newProfile()], trophies: {}, muted: false });
+export const newSave = (): Save => ({ v: 1, players: [newProfile(), newProfile()], trophies: {} });
 
 export const xpNeed = (level: number) => 80 + 22 * (level - 1);
 
@@ -92,7 +95,7 @@ export function loadSave(): Save {
       const n = newProfile();
       return { ...n, ...p, stats: { ...n.stats, ...p?.stats }, statXp: { ...n.statXp, ...p?.statXp } };
     };
-    return { v: 1, players: [merge(raw.players?.[0]), merge(raw.players?.[1])], trophies: raw.trophies ?? {}, muted: !!raw.muted };
+    return { v: 1, players: [merge(raw.players?.[0]), merge(raw.players?.[1])], trophies: raw.trophies ?? {}, quiet: !!raw.quiet };
   } catch {
     return fresh;
   }

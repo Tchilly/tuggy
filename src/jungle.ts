@@ -51,9 +51,9 @@ function brushed(mat: THREE.MeshStandardMaterial, stretch: [number, number, numb
       { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); vec2 dh = clamp(vec2(dFdx(gB), dFdy(gB)), -.12, .12) * ${(.06 * amt).toFixed(4)}; normal = normalize(max(abs(det), 1e-9) * normal - sign(det) * (dh.x * r1 + dh.y * r2)); }`);
   }; return mat;
 }
-const leafMat = windy(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.62 }), 0.06);
+export const leafMat = windy(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.62 }), 0.06);
 const canopyMat = windy(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 }), 0.025);
-const solid = brushed(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), [7, 1.3, 7], 1), stone = brushed(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), [2.2, 3, 2.2], .45);
+export const solid = brushed(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), [7, 1.3, 7], 1); export const stone = brushed(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), [2.2, 3, 2.2], .45);
 
 const paintGeo = (g: THREE.BufferGeometry, f: (x: number, y: number, z: number, c: THREE.Color) => void) => {
   const p = g.attributes.position, a = new Float32Array(p.count * 3), c = new THREE.Color();
@@ -72,6 +72,13 @@ function leaf(len: number, w: number, up: number, droop: number, base: number, t
     x += Math.cos(ang) * st; y += Math.sin(ang) * st; ang -= droop / segs;
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aLeaf', new THREE.Float32BufferAttribute(lf, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+/** Ett enskilt blad för lianer och grenar. */
+export const plantLeaf = () => (_leaf ??= leaf(.42, .11, .7, 1.3, 0x1f5a26, 0x6fb83c, 6)); let _leaf: THREE.BufferGeometry | undefined;
+/** Trästock med barkmönster och ljusa ändar. */
+export function barkCylinder(l: number, r: number) {
+  const g = paintGeo(new THREE.CylinderGeometry(r, r, l, 18, 1), (x, y, z, c) => { const cap = Math.abs(y) > l / 2 - .001 && Math.hypot(x, z) < r * .999; c.set(cap ? 0xd9ab6c : 0x6f4a2c).multiplyScalar(.85 + .3 * noise3(x * 20, y * 3, z * 20)); });
+  const m = new THREE.Mesh(g, solid); m.castShadow = m.receiveShadow = true; return m;
 }
 const rosette = (n: number, mk: (i: number) => THREE.BufferGeometry, y = 0) => mergeGeometries(Array.from({ length: n }, (_, i) => mk(i).rotateY((i / n) * Math.PI * 2 + rnd(-.3, .3)).translate(0, y, 0)))!;
 const plants = () => ({
@@ -221,8 +228,7 @@ export class Jungle {
     G.add(this.pit);
 
     // gym: stång, stock att lyfta och stockar att springa på
-    const wood = (l: number, r: number) => { const g = new THREE.CylinderGeometry(r, r, l, 18, 1); return paintGeo(g, (x, y, z, c) => { const cap = Math.abs(y) > l / 2 - .001 && Math.hypot(x, z) < r * .999; c.set(cap ? 0xd9ab6c : 0x6f4a2c).multiplyScalar(.85 + .3 * noise3(x * 20, y * 3, z * 20)); }); };
-    const cyl = (l: number, r: number) => { const m = new THREE.Mesh(wood(l, r), solid); m.castShadow = m.receiveShadow = true; return m; };
+    const cyl = barkCylinder;
     this.bars = new THREE.Group();
     { const b = cyl(6.4, .06); b.rotation.z = Math.PI / 2; b.position.y = 2.75; this.bars.add(b); for (const x of [-3, 0, 3]) { const p = cyl(2.95, .09); p.position.set(x, 1.45, -.0); this.bars.add(p); } this.gym.add(this.bars); }
     for (let i = 0; i < 2; i++) {
