@@ -1,5 +1,6 @@
 // Skelett, IK, steg och drag-animation för både människor och djur.
 import * as THREE from 'three';
+import { markTexture, type Outfit } from './human';
 import { buildMesh, type Paint, type Prim, type V3 } from './sdf';
 
 export interface LimbDef { root: string; mid: string; end: string; /** åt vilket håll knät/armbågen pekar */ pole: V3; phase?: number }
@@ -22,6 +23,7 @@ export interface CreatureDef {
   /** pälslängd i meter, 0 = hud */
   fur?: number; tufts?: number;
   /** ytans målade mönster: storlek på pälsslingor/veck/fjäll och hur starkt det syns */
+  outfit?: Outfit;
   grain: number; hide?: 'wrinkle' | 'scale' | 'skin'; relief?: number;
 }
 export type Pose = 'idle' | 'pull' | 'win' | 'lose' | 'lift' | 'hang' | 'run' | 'cheer';
@@ -34,14 +36,13 @@ export interface Drive {
 export const drive = (o: Partial<Drive> = {}): Drive => ({ pose: 'idle', effort: 0, tug: 0, surge: 0, windup: 0, tired: 0, brace: 0, a: 0, b: 0, dragged: false, ...o });
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
+export const hasGeometry = (id: string) => geoCache.has(id);
+export const putGeometry = (id: string, g: THREE.BufferGeometry) => { if (!geoCache.has(id)) geoCache.set(id, g); };
+/** Håller minnet nere: äldst först, men aldrig sådant som visas. */
+export function trimGeometry(keep: Set<string>, max: number) { for (const [id, g] of geoCache) { if (geoCache.size <= max) break; if (!keep.has(id)) { g.dispose(); geoCache.delete(id); } } }
+export const buildGeometry = (def: CreatureDef) => buildMesh(def.prims, new Map(Object.keys(def.bones).map((b, i) => [b, i])), def.res, def.paint, def.skin, { fur: def.fur ?? 0, height: def.height, tufts: def.tufts, flow: flowOf(def) });
 export function geometryOf(def: CreatureDef): THREE.BufferGeometry {
-  let g = geoCache.get(def.id);
-  if (!g) {
-    const map = new Map(Object.keys(def.bones).map((b, i) => [b, i]));
-    g = buildMesh(def.prims, map, def.res, def.paint, def.skin, { fur: def.fur ?? 0, height: def.height, tufts: def.tufts, flow: flowOf(def) });
-    geoCache.set(def.id, g);
-  }
-  return g;
+  let g = geoCache.get(def.id); if (!g) geoCache.set(def.id, (g = buildGeometry(def))); return g;
 }
 /** Pälsens naturliga riktning: bakåt längs kroppen, nedåt längs benen, från nosen och bakåt på huvudet. */
 function flowOf(def: CreatureDef) {
@@ -57,19 +58,40 @@ function flowOf(def: CreatureDef) {
     else o.set(biped ? -.25 : -1, biped ? -1 : -.5, 0);
   };
 }
-export function dropGeometry(id: string) { geoCache.get(id)?.dispose(); geoCache.delete(id); }
 
+/** Färgar hud, hår, tröja, byxor och skor utifrån kroppsdel och viloläge. */
+const CLOTHES = `
+  varying vec4 vPart; uniform vec3 uSkin, uHair, uShirt, uPat, uShorts, uKit; uniform sampler2D uMark;
+  float sn(vec3 p){ return sin(p.x*21.+sin(p.y*17.)*2.) * sin(p.y*23.+sin(p.z*19.)*2.) * sin(p.z*22.+sin(p.x*13.)*2.); }
+  vec3 dress(){
+    vec3 r = vR; float y = r.y, w = max(fwidth(y), .001); vec3 col = uSkin;
+    float torso = smoothstep(.4, .6, vPart.x), arm = smoothstep(.4, .6, vPart.y), leg = smoothstep(.4, .6, vPart.z), top = smoothstep(.4, .6, vPart.w);
+    float cut = uKit.x < .5 ? 9. : uKit.x < 1.5 ? 1.225 : .985, on = max(torso * smoothstep(1.455 + w, 1.455 - w, y), smoothstep(.4, .6, vPart.x * step(1.1, y) + vPart.y) * smoothstep(cut - w, cut + w, y) * max(smoothstep(1.455 + w, 1.455 - w, y), smoothstep(.15, .3, vPart.y)));
+    vec3 cloth = uShirt; float a = atan(r.z, r.x), k = 0.;
+    if (uKit.y > .5 && uKit.y < 1.5) { float f = fract(y * 9.5), e = w * 9.5; k = smoothstep(.5 - e, .5 + e, f) * smoothstep(1., 1. - e, f); }
+    else if (uKit.y < 2.5 && uKit.y > 1.5) { vec2 q = vec2(arm > .5 ? r.z : a * .17, y) / .062; q.x += step(1., mod(floor(q.y), 2.)) * .5; float d = length(fract(q) - .5); k = smoothstep(.3, .24, d); }
+    else if (uKit.y < 3.5 && uKit.y > 2.5) { float n = sn(r * .62), n2 = sn(r.zxy * .7 + 4.); cloth = mix(cloth, cloth * .42, smoothstep(.04, .08, n2)); k = smoothstep(.06, .1, n); }
+    else if (uKit.y > 3.5) { float d = y - 1.2 + r.z * .85; k = smoothstep(.055 + w, .055 - w, abs(d)) * (1. - arm); }
+    cloth = mix(cloth, uPat, k);
+    if (uKit.z > .5 && torso > .5 && abs(vRn.x) > .25) { vec2 m = vec2(.5 - sign(vRn.x) * r.z / .2, (y - 1.2) / .2); if (all(greaterThan(m, vec2(0.))) && all(lessThan(m, vec2(1.)))) { if (uKit.y > .5) cloth = mix(cloth, uShirt, smoothstep(.72, .68, length(m - .5) * 1.4142)); cloth = mix(cloth, uPat, smoothstep(.4, .6, texture2D(uMark, m).r)); } }
+    col = mix(col, cloth, on);
+    float hem = smoothstep(.985 + w, .985 - w, y); col = mix(col, uShorts, smoothstep(.4, .6, vPart.x + vPart.z) * hem * smoothstep(.585 - w, .585 + w, y));
+    col = mix(col, vec3(.86, .82, .74), leg * smoothstep(.2 + w, .2 - w, y));
+    return mix(col, y < 1. ? vec3(.075, .034, .016) : uHair, top);
+  }`;
 /** Mjukt motljus längs kanterna, så att figurerna lyfter från bakgrunden. */
-export const rim = { color: { value: new THREE.Color(0xffe2a8) }, power: { value: 0.55 } };
+export const rim = { color: { value: new THREE.Color(0xffe2a8) }, power: { value: 0.55 }, time: { value: 0 } };
 /** Handmålad yta: överlappande pälsslingor, hudveck eller fjäll, ritade i figurens viloläge så att de följer med rörelsen. */
 export function painted<T extends THREE.MeshStandardMaterial>(m: T, def: CreatureDef, albedo = 1): T {
   const kind = def.hide === 'scale' ? 1 : def.hide === 'wrinkle' ? 0 : 2;
-  m.customProgramCacheKey = () => 'painted';
+  const O = def.outfit; m.customProgramCacheKey = () => 'painted' + !!O;
   m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { rimColor: rim.color, rimPower: rim.power, uGrain: { value: def.grain }, uKind: { value: kind }, uRelief: { value: def.relief ?? 1 }, uAlb: { value: albedo } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aFlow; attribute vec2 aFur; varying vec3 vR, vRn, vF; varying vec2 vFur;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vR = position; vRn = normal; vF = aFlow; vFur = aFur;');
+    Object.assign(s.uniforms, { rimColor: rim.color, rimPower: rim.power, uTime: rim.time, uGrain: { value: def.grain }, uKind: { value: kind }, uRelief: { value: def.relief ?? 1 }, uAlb: { value: albedo } });
+    if (O) { const c = (h: number) => ({ value: new THREE.Color(h) }); Object.assign(s.uniforms, { uSkin: c(O.skin), uHair: c(O.hairCol), uShirt: c(O.shirtCol), uPat: c(O.patCol), uShorts: c(O.shorts), uKit: { value: new THREE.Vector3(O.shirt, O.pattern, O.mark === 'ingen' ? 0 : 1) }, uMark: { value: markTexture(O.mark) } }); }
+    s.vertexShader = s.vertexShader.replace('#include <common>', (O ? '#include <common>\nattribute vec4 aPart; varying vec4 vPart;' : '#include <common>')).replace('#include <begin_vertex>', O ? 'vPart = aPart;\n#include <begin_vertex>' : '#include <begin_vertex>').replace('#include <common>', '#include <common>\nattribute vec3 aFlow, aFur; varying vec3 vR, vRn, vF, vFur;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vR = position; vRn = normal; vF = aFlow; vFur = aFur;');
+    if (O) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + CLOTHES).replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= dress();');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      uniform vec3 rimColor; uniform float rimPower, uGrain, uKind, uRelief, uAlb; varying vec3 vR, vRn, vF; varying vec2 vFur; float gTone = 1.0;
+      uniform vec3 rimColor; uniform float rimPower, uTime, uGrain, uKind, uRelief, uAlb; varying vec3 vR, vRn, vF, vFur; float gTone = 1.0;
       vec3 h3(vec3 p){ p = fract(p * vec3(.1031,.1030,.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
       float locks(vec3 q, vec3 f, vec3 b, vec3 n){
         vec3 c = floor(q); float best = -1., aa = dot(q,b), al = dot(q,f), tone = .84 + .1 * sin(aa * 9. + sin(al * 1.3) * 1.5) * sin(aa * 4.1 + al * .7) + .05 * sin(aa * 31. + al * 2.);
@@ -101,6 +123,7 @@ export function painted<T extends THREE.MeshStandardMaterial>(m: T, def: Creatur
           vec2 dh = clamp(vec2(dFdx(gTone), dFdy(gTone)), -.08, .08) * uGrain * .22; vec3 gr = sign(det) * (dh.x * r1 + dh.y * r2); normal = normalize(max(abs(det), 1e-9) * normal - gr); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float rimF = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+        totalEmissiveRadiance += diffuseColor.rgb * vFur.z * (1.1 + .35 * sin(uTime * 2.6 + vR.y * 4.)) * uAlb;
         totalEmissiveRadiance += rimColor * rimF * rimPower * smoothstep(-0.4, 0.9, normal.y) * (0.12 + diffuseColor.rgb);`);
   };
   return m;
@@ -335,12 +358,12 @@ export class Creature {
 }
 
 /** Stillastående guldstaty av ett djur. */
-export function statue(def: CreatureDef, base: THREE.MeshStandardMaterial): THREE.Group {
-  const g = new THREE.Group(), mat = painted(base.clone(), def, .5);
+export function statue(def: CreatureDef, base: THREE.MeshStandardMaterial, simple = false): THREE.Group {
+  const g = new THREE.Group(), mat = simple ? base : painted(base.clone(), def, .5), thin = base.clone(); thin.side = THREE.DoubleSide;
   const src = geometryOf(def), geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', src.getAttribute('position')); for (const k of ['normal', 'aFlow', 'aFur']) geo.setAttribute(k, src.getAttribute(k)); geo.setIndex(src.getIndex());
-  const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; g.add(m);
-  for (const e of def.extras) { const o = e.make(); o.position.set(...e.p); o.traverse(c => { if (c instanceof THREE.Mesh) c.material = base; }); g.add(o); }
+  geo.setAttribute('position', src.getAttribute('position')); for (const k of ['normal', 'aFlow', 'aFur', 'aPart']) if (src.hasAttribute(k)) geo.setAttribute(k, src.getAttribute(k)); geo.setIndex(src.getIndex());
+  const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = !simple; if (simple) geo.setDrawRange(0, src.userData.core ?? Infinity); g.add(m);
+  for (const e of def.extras) { const o = e.make(); o.position.set(...e.p); o.traverse(c => { if (c instanceof THREE.Mesh) c.material = (c.material as THREE.Material).side === THREE.DoubleSide ? thin : base; }); g.add(o); }
   return g;
 }
 void UP;

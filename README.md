@@ -1,6 +1,6 @@
 # Tuggy – djungelns dragkamp
 
-Ett 2.5D-spel där du drar rep mot allt större djur, från en mus till en T-Rex. Träna, gå upp i level, få större muskler och samla djuren som guldtroféer.
+Ett 2.5D-spel där du drar rep mot 72 allt större motståndare i tre teman: djungeldjur, dinosaurier och elementmonster. Träna, gå upp i level, få större muskler, klä din figur och samla alla som guldtroféer.
 
 En eller två spelare på samma tangentbord. Byggt med Three.js, TypeScript och Vite. Alla modeller, ytor och ljud skapas i kod.
 
@@ -54,9 +54,19 @@ npm run dev
 
 Både matcher och träning ger XP. Du får XP även när du förlorar.
 
-### Djuren
+### Teman
 
-Mus, groda, papegoja, apa, vildsvin, jaguar, krokodil, lejon, gorilla, flodhäst, noshörning, elefant, T-Rex.
+| Tema | Motståndare | Slutboss |
+|---|---|---|
+| 1. Djungeln | 24 djur | Elefanten |
+| 2. Dinosaurierna | 24 urtidsdjur | T-Rex |
+| 3. Elementmonstren | Åtta egna monsterfamiljer i tre steg | Stjärndraken |
+
+Slå alla 24 för att öppna nästa tema. När Stjärndraken faller har du klarat spelet.
+
+### Garderob
+
+Välj tröja, mönster, märke, färger, byxor, frisyr, hud och pannband för varje spelare.
 
 ## Utveckling
 
@@ -65,6 +75,7 @@ Mus, groda, papegoja, apa, vildsvin, jaguar, krokodil, lejon, gorilla, flodhäst
 | `npm run dev` | Startar spelet lokalt och laddar om vid ändringar |
 | `npm test` | Testar regler, balans och modeller |
 | `npm run build` | Bygger webbversionen till `dist/` |
+| `npm run thumbs` | Ritar om korten i motståndarlistan. Kör när en modell har ändrats |
 | `npm run exe` | Bygger `release/Tuggy.exe` (på Linux kan Wine behövas) |
 
 `dist/` och `release/` skapas av byggena och ingår inte i versionshanteringen.
@@ -73,12 +84,15 @@ Mus, groda, papegoja, apa, vildsvin, jaguar, krokodil, lejon, gorilla, flodhäst
 
 | Fil | Innehåll |
 |---|---|
-| `src/roster.ts` | Djuren: ordning, styrka, specialattacker och läten |
+| `src/roster.ts` | Teman och motståndare: ordning, styrka, specialattacker och läten |
 | `src/progress.ts` | Levels, XP, egenskaper och sparning |
 | `src/match.ts`, `src/training.ts` | Regler för matcher och träning, utan grafik |
 | `src/game.ts` | Skärmar, kamera och spelflöde |
 | `src/ui.ts`, `src/style.css` | Träningspaneler och utseende på menyer |
-| `src/animals.ts`, `src/human.ts`, `src/parts.ts` | Formerna för djur, människor, ögon och tänder |
+| `src/animals.ts`, `src/dinos.ts`, `src/monsters.ts` | Formerna för de tre temanas figurer |
+| `src/anatomy.ts`, `src/parts.ts` | Gemensamma byggklossar: ben, ögon, horn, vingar |
+| `src/human.ts` | Människan, frisyrer och kläder |
+| `src/forge.ts`, `src/worker.ts` | Bygger 3D-nät i bakgrunden |
 | `src/sdf.ts` | Gör formerna till 3D-nät med päls |
 | `src/creature.ts` | Skelett, animation och den målade ytan |
 | `src/jungle.ts`, `src/rope.ts`, `src/fx.ts` | Miljö, rep och partiklar |
@@ -88,5 +102,5 @@ Mus, groda, papegoja, apa, vildsvin, jaguar, krokodil, lejon, gorilla, flodhäst
 
 ### Vanliga ändringar
 
-- **Göra ett djur lättare eller svårare:** ändra `strength` i `src/roster.ts`. Kör sedan `npm test`, där simulerade spelare kontrollerar att alla djur går att klara.
+- **Göra ett djur lättare eller svårare:** ändra `from` och `step` för temat i `src/roster.ts`, eller byt djurets dragstil. Kör sedan `npm test`, där simulerade spelare kontrollerar att alla går att klara.
 - **Titta på modellerna:** starta `npm run dev` och öppna `/dev/models.html?ids=lion,trex&pose=pull`.

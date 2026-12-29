@@ -1,14 +1,15 @@
 {
   "name": "tuggy",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "exe": "npm run build && electron-builder --win portable --x64 --publish never"
+    "exe": "npm run build && electron-builder --win portable --x64 --publish never",
+    "thumbs": "node dev/thumbs.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/nunito": "^6.0.1",

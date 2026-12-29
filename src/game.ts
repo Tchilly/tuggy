@@ -1,15 +1,16 @@
 // Limmar ihop allt: scen, kamera, skärmar, matcher, träning och troféer.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { animalDef } from './animals';
+import { animalDef } from './creatures';
 import { Sound } from './audio';
-import { Creature, drive, dropGeometry, statue, type CreatureDef } from './creature';
+import { Creature, drive, statue, trimGeometry, type CreatureDef } from './creature';
+import { forge, ready } from './forge';
 import { Fx } from './fx';
-import { humanDef, LOOKS, profileDef, profileScale } from './human';
+import { humanDef, JANNE, MARKS, drawMark, outfitOf, profileDef, profileScale, type Hair, type Outfit } from './human';
 import { Jungle, podiumPos } from './jungle';
 import { Beast, CpuDriver, MATCH_TIME, Puller, TugSim, WIN_DIST, statsOf, type PullerStats } from './match';
-import { STAT_INFO, STAT_NEED, addXp, applyTraining, loadSave, matchXp, muscleOf, newSave, powerOf, storeSave, titleOf, xpNeed, type Profile, type StatId } from './progress';
-import { COOP_FACTOR, ROSTER, type AnimalInfo } from './roster';
+import { STAT_INFO, STAT_NEED, addXp, fmt, applyTraining, loadSave, matchXp, muscleOf, newSave, powerOf, storeSave, titleOf, xpNeed, type Profile, type StatId } from './progress';
+import { COOP_FACTOR, PER_SEASON, ROSTER, SEASONS, type AnimalInfo } from './roster';
 import { Rope } from './rope';
 import { HangDrill, LiftDrill, RunDrill, type Dir, type Drill } from './training';
 import { bar, button, drawDrill, h, miniCanvas } from './ui';
@@ -38,7 +39,7 @@ export class Game {
   sound = new Sound();
   private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(FOV, 1, .1, 160);
   private jungle!: Jungle; private rope = new Rope(); private fx = new Fx(); private last = 0;
-  private thumbs: Record<string, string> = {}; private goldThumbs: Record<string, string> = {};
+  private ticket = 0; private bodies: (CreatureDef | undefined)[] = []; private party = 0;
   private gold = new THREE.MeshStandardMaterial({ color: 0xffb52e, metalness: 1, roughness: .27, envMapIntensity: 1.5 });
   private shade = new THREE.MeshStandardMaterial({ color: 0x1d2a1a, roughness: 1 });
   private players: Creature[] = []; private foe?: Creature; private crowd: Creature[] = []; private statues = new THREE.Group(); private prize?: THREE.Group;
@@ -58,26 +59,14 @@ export class Game {
 
   // ------------------------------------------------------------ uppstart
   async start() {
-    const fill = h('i'); fill.style.width = '2%';
+    const fill = h('i'); fill.style.width = '15%';
     this.show(h('div', 'screen load', h('h1', '', 'Tuggy'), h('div', 'track', fill), h('p', '', 'Djuren vaknar …')));
-    const tick = () => new Promise<void>(r => setTimeout(r, 0));
-    await tick(); this.jungle = new Jungle(this.scene);
+    const tick = () => new Promise<void>(res => setTimeout(res, 0)); await tick();
+    const bodies = forge(this.save.players.map(profileDef)); this.jungle = new Jungle(this.scene); fill.style.width = '70%'; await tick(); await bodies; fill.style.width = '100%';
     const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; this.scene.environmentIntensity = .22;
-    const st = new THREE.Scene(); st.environment = this.scene.environment; st.environmentIntensity = .5; st.add(new THREE.HemisphereLight(0xe8f2ff, 0x8a8a5a, 1.5)); const sl = new THREE.DirectionalLight(0xfff0d0, 3); sl.position.set(-3, 5, 5); st.add(sl);
-    this.renderer.setPixelRatio(1); this.renderer.setSize(420, 310, false); this.renderer.setClearColor(0, 0);
-    for (let i = 0; i < ROSTER.length; i++) {
-      const id = ROSTER[i].id, def = animalDef(id); fill.style.width = `${((i + 1) / ROSTER.length) * 100}%`; await tick();
-      const c = new Creature(def); c.place(0, 0, -1); for (let k = 0; k < 20; k++) c.update(1 / 30, drive()); st.add(c.root); this.thumbs[id] = this.snap(st, c.root); c.dispose();
-      const g = statue(def, this.gold); g.rotation.y = Math.PI + .35; st.add(g); this.goldThumbs[id] = this.snap(st, g); g.removeFromParent();
-    }
     this.scene.add(...this.rope.objects, this.fx.points, this.statues, this.cam); this.cam.add(this.jungle.frame);
     this.resize(); this.home(); this.snapCam();
     this.renderer.setAnimationLoop(t => this.frame(t));
-  }
-  private snap(s: THREE.Scene, o: THREE.Object3D) {
-    o.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(o, true), c = b.getCenter(new THREE.Vector3()), z = b.getSize(new THREE.Vector3());
-    const cam = new THREE.PerspectiveCamera(24, 420 / 310, .05, 100), d = Math.max(z.y, z.x / 1.355) / (2 * Math.tan(THREE.MathUtils.degToRad(12))) * 1.08 + z.z * .4; cam.position.set(c.x, c.y + d * .1, c.z + d); cam.lookAt(c);
-    this.renderer.render(s, cam); return this.renderer.domElement.toDataURL('image/webp', .9);
   }
   private resize() { const w = innerWidth, hh = innerHeight; this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * this.quality); this.renderer.setSize(w, hh, false); this.cam.aspect = w / hh; this.cam.updateProjectionMatrix(); this.jungle?.fitFrame(this.cam); }
   private persist() { storeSave(this.save); }
@@ -114,46 +103,56 @@ export class Game {
   }
   private profileCard(i: number, wide = false) {
     const p = this.save.players[i];
-    return h('div', `card ${wide ? '' : 'profile '}p${i + 1}`, h('header', '', h('h3', '', NAMES[i]), h('span', 'lvl', `Level ${p.level}`)), h('p', '', `${titleOf(p.level)}, dragkraft ${Math.round(powerOf(p))}`), bar(p.xp / xpNeed(p.level)), this.stats(p));
+    return h('div', `card ${wide ? '' : 'profile '}p${i + 1}`, h('header', '', h('h3', '', NAMES[i]), h('span', 'lvl', `Level ${p.level}`)), h('p', '', `${titleOf(p.level)}, dragkraft ${fmt(powerOf(p))}`), bar(p.xp / xpNeed(p.level)), this.stats(p));
   }
   private stats(p: Profile) { const g = h('div', 'stats'); for (const s of ['str', 'grip', 'end'] as StatId[]) g.append(h('span', '', STAT_INFO[s].name), bar(p.statXp[s] / STAT_NEED), h('b', 'num', String(p.stats[s]))); return g; }
-  private get next() { const i = ROSTER.findIndex(a => !(a.id in this.save.trophies)); return i < 0 ? ROSTER.length : i; }
+  private won(i: number) { return ROSTER[i].id in this.save.trophies; }
+  private seasonWins(s: number) { let n = 0; for (let i = s * PER_SEASON; i < (s + 1) * PER_SEASON; i++) n += +this.won(i); return n; }
+  private seasonOpen(s: number): boolean { return s === 0 || (this.seasonOpen(s - 1) && this.seasonWins(s - 1) === PER_SEASON); }
+  /** Öppen om djuret före är slaget, eller om man redan kommit längre i samma tema. */
+  private isOpen(i: number) { const s = Math.floor(i / PER_SEASON); if (this.won(i)) return true; if (!this.seasonOpen(s)) return false; if (i % PER_SEASON === 0) return true; for (let k = i - 1; k < (s + 1) * PER_SEASON; k++) if (this.won(k)) return true; return false; }
+  private get next() { const i = ROSTER.findIndex((_, k) => !this.won(k) && this.isOpen(k)); return i < 0 ? ROSTER.length : i; }
+  private get done() { return ROSTER.every((_, i) => this.won(i)); }
 
   home() {
     this.phase = 'menu'; this.setMode('solo'); this.trainees = [0]; this.clearActors(); const n = this.next, a = ROSTER[Math.min(n, ROSTER.length - 1)];
-    this.jungle.show('camp'); this.jungle.setMood(a.mood === 'volcano' ? 'sunset' : a.mood); this.sound.intensity = 0;
-    this.players = [0, 1].map(i => this.human(i)); this.players.forEach((c, i) => { c.yaw = .95 - i * .1; c.place(1.35 + i * 1.35, i * -.35, i ? -1 : 1); });
-    this.addCrowd([[3.9, -2.6], [.2, -3], [5.6, -3.2], [2.2, -3.6]]); this.look(1.1, 1.12, 7.4);
+    this.jungle.show('camp'); this.jungle.setMood(a.mood); this.sound.intensity = 0;
+    this.campActors(); this.look(1.1, 1.12, 7.4);
     const go = (f: () => void) => () => { this.sound.click(); f(); };
-    const won = Object.keys(this.save.trophies).length;
-    this.show(h('div', 'screen home', h('h1', '', 'Tuggy', h('small', '', 'Djungelns dragkamp')),
+    const won = ROSTER.filter((_, i) => this.won(i)).length;
+    this.show(h('div', 'screen home', h('h1', '', 'Tuggy', h('small', '', this.done ? 'Världens starkaste' : `Tema ${a.season + 1}: ${SEASONS[a.season].name}`)),
       h('div', 'modes',
         button('mode main', go(() => { this.setMode('solo'); this.ladder(); }), h('b', '', 'Dra mot djuren'), h('span', '', n < ROSTER.length ? `Nästa motståndare: ${a.the}` : 'Alla besegrade. Försvara dina troféer.'), h('em', '', '1 spelare')),
         button('mode', go(() => { this.setMode('coop'); this.ladder(); }), h('b', '', 'Dra tillsammans'), h('span', '', 'Två i samma rep mot djuren'), h('em', '', '2 spelare')),
         h('div', 'duo',
           button('mode', go(() => { this.setMode('duel'); this.duelSetup(); }), h('b', '', 'Duell'), h('span', '', '2 spelare, mot varann')),
           button('mode', go(() => { this.setMode('cpu'); this.duelSetup(); }), h('b', '', 'Mot datorn'), h('span', '', '1 spelare'))),
-        h('div', 'duo',
+        h('div', 'duo trio',
           button('mode', go(() => this.gym()), h('b', '', 'Träna'), h('span', '', 'Bli starkare')),
-          button('mode', go(() => this.trophies()), h('b', '', 'Troféer'), h('span', '', `${won} av ${ROSTER.length} djur`)))),
+          button('mode', go(() => this.wardrobe(0)), h('b', '', 'Garderob'), h('span', '', 'Byt stil')),
+          button('mode', go(() => this.trophies()), h('b', '', 'Troféer'), h('span', '', `${won} av ${ROSTER.length}`)))),
       this.corner(), h('div', 'profiles', this.profileCard(0), this.profileCard(1))));
   }
   private setMode(m: Mode) { this.mode = m; }
 
-  ladder() {
-    this.phase = 'menu'; const co = this.mode === 'coop', ps = co ? this.save.players : [this.save.players[0]], n = this.next;
+  ladder(season?: number) {
+    this.phase = 'menu'; const co = this.mode === 'coop', ps = co ? this.save.players : [this.save.players[0]], n = this.next, sea = season ?? ROSTER[Math.min(n, ROSTER.length - 1)].season, S = SEASONS[sea], open = this.seasonOpen(sea);
     const force = ps.reduce((s, p) => s + powerOf(p), 0) / (co ? COOP_FACTOR : 1);
+    if (n < ROSTER.length) void forge([animalDef(ROSTER[n].id)], true); this.jungle.setMood(S.moods[0]);
     const grid = h('div', 'ladder');
-    ROSTER.forEach((a, i) => {
-      const lock = i > n, r = force / a.ai.strength, [c, t] = r > 1.35 ? ['easy', 'Lätt'] : r > .92 ? ['even', 'Jämnt'] : ['hard', 'Svårt'], best = this.save.trophies[a.id];
-      const img = h('img'); img.src = this.thumbs[a.id]; img.alt = '';
-      const b = button(`beast${lock ? ' locked' : ''}${i === n ? ' next' : ''}`, () => { this.sound.click(); this.startMatch(i); }, img, h('b', '', lock ? '???' : a.name), lock ? h('span', '', `Slå ${ROSTER[i - 1].the} först`) : h('span', '', `${a.size}. Kraft ${Math.round(a.ai.strength)}. `, h('span', `odds ${c}`, t)), best !== undefined && h('i', 'won', `${best.toFixed(1)} s`));
+    for (let i = sea * PER_SEASON; i < (sea + 1) * PER_SEASON; i++) {
+      const a = ROSTER[i], lock = !this.isOpen(i), q = force / a.ai.strength, [c, t] = q > 1.35 ? ['easy', 'Lätt'] : q > .92 ? ['even', 'Jämnt'] : ['hard', 'Svårt'], best = this.save.trophies[a.id];
+      const img = h('img'); img.src = `thumbs/${a.id}.webp`; img.alt = ''; img.loading = 'lazy';
+      const b = button(`beast${lock ? ' locked' : ''}${i === n ? ' next' : ''}`, () => { this.sound.click(); void this.startMatch(i); }, img, h('b', '', lock ? '???' : a.name), lock ? h('span', '', i % PER_SEASON ? 'Slå den före först' : 'Låst') : h('span', '', `Kraft ${fmt(a.ai.strength)}. `, h('span', `odds ${c}`, t)), best !== undefined && h('i', 'won', `${best.toFixed(1).replace('.', ',')} s`));
       b.disabled = lock; grid.append(b);
-    });
-    this.show(h('div', 'screen sheet', this.corner(() => this.home()),
-      h('header', '', h('div', '', h('h2', '', co ? 'Dra tillsammans' : 'Välj motståndare'), h('p', '', `${co ? 'Er' : 'Din'} dragkraft är ${Math.round(force)}. Vinn och ta djuret som trofé. Är det för svårt? Träna först.`))),
+    }
+    this.show(h('div', 'screen sheet', this.corner(() => this.home()), this.seasonTabs(sea, s => this.ladder(s)),
+      h('header', '', h('div', '', h('h2', '', S.name), h('p', '', open ? `${S.intro} ${co ? 'Er' : 'Din'} dragkraft är ${fmt(force)}. Är det för svårt? Träna först.` : `Slå alla 24 i ${SEASONS[sea - 1].short} för att öppna porten hit.`))),
       grid, h('div', 'foot', button('btn', () => { this.sound.click(); this.gym(); }, 'Träna'))));
     this.esc = () => this.home();
+  }
+  private seasonTabs(cur: number, go: (s: number) => void) {
+    return h('div', 'seg tabs', ...SEASONS.map((S, s) => { const b = button('', () => { this.sound.click(); go(s); }, S.name, h('small', '', this.seasonOpen(s) ? `${this.seasonWins(s)} av ${PER_SEASON}` : 'Låst')); b.setAttribute('aria-pressed', String(s === cur)); return b; }));
   }
 
   private duelSetup() {
@@ -162,8 +161,8 @@ export class Game {
     this.show(h('div', 'screen home', h('h1', '', cpu ? 'Mot datorn' : 'Duell'),
       h('p', '', cpu ? 'Djungel-Janne har dragit rep i trettio år. Hur bra form ska han vara i?' : 'Spelare 1 drar med A och D. Spelare 2 drar med vänster- och högerpil.'),
       cpu ? seg(['Lätt', 'Normal', 'Svår'], () => this.level, i => { this.level = i; }) : seg(['Våra tränade kroppar', 'Lika starka'], () => +this.fair, i => { this.fair = !!i; }),
-      h('div', 'foot', button('btn go', () => this.startMatch(-1), 'Börja dra'), button('btn', () => { this.sound.click(); this.home(); }, 'Tillbaka')), this.corner()));
-    this.score = [0, 0]; this.enter = () => this.startMatch(-1); this.esc = () => this.home();
+      h('div', 'foot', button('btn go', () => void this.startMatch(-1), 'Börja dra'), button('btn', () => { this.sound.click(); this.home(); }, 'Tillbaka')), this.corner()));
+    this.score = [0, 0]; this.enter = () => void this.startMatch(-1); this.esc = () => this.home();
   }
 
   gym() {
@@ -178,47 +177,60 @@ export class Game {
     this.esc = () => this.home();
   }
 
-  trophies() {
-    this.phase = 'trophies'; this.clearActors(); this.jungle.show('trophies'); this.jungle.setMood('sunset'); this.sound.intensity = 0;
-    const got = Object.keys(this.save.trophies).length;
-    const el = h('div', 'screen trophies', h('header', '', h('h2', '', 'Trofésamlingen'), h('p', '', got === 0 ? 'Tomt än så länge. Musen väntar på dig.' : got === ROSTER.length ? 'Alla djur är dina. Du är djungelns starkaste.' : `${got} av ${ROSTER.length} djur vunna. ${ROSTER.length - got} pallar står tomma.`)), this.corner(() => this.home()), h('div', 'foot', button('btn go', () => { this.sound.click(); this.ladder(); }, 'Vinn fler')));
-    this.show(el); this.esc = () => this.home();
-    ROSTER.forEach((a, i) => {
-      const def = animalDef(a.id), has = a.id in this.save.trophies, g = statue(def, has ? this.gold : this.shade), back = i >= 7; this.fitStatue(g, back ? 1.75 : 1.45, back ? 1.3 : 1.15);
-      g.position.add(podiumPos(i)); this.statues.add(g); const pl = h('div', `plate${has ? ' got' : ''}`, has ? a.name : i <= this.next ? a.name : '???'); el.append(pl); this.plates.push({ el: pl, p: podiumPos(i).add(new THREE.Vector3(0, -.12, .72)) });
-    });
-    this.look(0, 1.0, 0); const d = Math.max(7.5, 15.5 / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * this.cam.aspect)); this.camGoal.p.set(0, 1.2 + d * .12, d);
+  trophies(season?: number) {
+    const sea = season ?? ROSTER[Math.min(this.next, ROSTER.length - 1)].season, n = this.seasonWins(sea);
+    this.phase = 'trophies'; this.clearActors(); this.jungle.show('trophies'); this.jungle.setMood(SEASONS[sea].moods[sea === 0 ? 2 : 1]); this.sound.intensity = 0;
+    const el = h('div', 'screen trophies', h('header', '', h('h2', '', 'Trofésamlingen'), h('p', '', n === 0 ? `Inga troféer från ${SEASONS[sea].short} än.` : n === PER_SEASON ? `Alla ${PER_SEASON} från ${SEASONS[sea].short} är dina.` : `${n} av ${PER_SEASON} från ${SEASONS[sea].short}.`)), this.corner(() => this.home()), h('div', 'foot', button('btn go', () => { this.sound.click(); this.ladder(this.seasonOpen(sea) ? sea : undefined); }, 'Vinn fler'), this.seasonTabs(sea, s => this.trophies(s))));
+    this.show(el); this.esc = () => this.home(); const my = this.ticket;
+    for (let k = 0; k < PER_SEASON; k++) {
+      const i = sea * PER_SEASON + k, a = ROSTER[i], def = animalDef(a.id), has = this.won(i), pos = podiumPos(k);
+      void forge([def]).then(() => { if (my !== this.ticket) return; const g = statue(def, has ? this.gold : this.shade, true); this.fitStatue(g, 1.5, 1.12); g.position.add(pos); g.userData.y = g.rotation.y; this.statues.add(g); });
+      const pl = h('div', `plate${has ? ' got' : ''}`, has || this.isOpen(i) ? a.name : '???'); el.append(pl); this.plates.push({ el: pl, p: pos.clone().add(new THREE.Vector3(0, -.1, .64)) });
+    }
+    this.look(0, 1.75, 0); const d = Math.max(8, 15.6 / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * this.cam.aspect) + 1); this.camGoal.p.set(0, 2.1 + d * .13, d);
   }
   private fitStatue(g: THREE.Group, w: number, hh: number) { g.rotation.y = Math.PI + .5; const b = new THREE.Box3().setFromObject(g), s = b.getSize(new THREE.Vector3()), k = Math.min(w / s.x, hh / s.y); g.scale.setScalar(k); const c = b.getCenter(new THREE.Vector3()); g.position.set(-c.x * k, -b.min.y * k, -c.z * k); }
 
   // ------------------------------------------------------------ figurer
-  private human(i: number) { return this.actor(profileDef(this.save.players[i], i), profileScale(this.save.players[i])); }
+  private human(i: number) {
+    const p = this.save.players[i]; let def = profileDef(p, i); const old = this.bodies[i];
+    // en nyvuxen kropp byggs i bakgrunden, den gamla visas så länge
+    if (!ready([def]) && old && ready([old]) && old.outfit!.hair === def.outfit!.hair) { void forge([def]); def = { ...old, outfit: def.outfit, extras: def.extras }; } else this.bodies[i] = def;
+    return this.actor(def, profileScale(p));
+  }
   private actor(def: CreatureDef, scale = 1) { const c = new Creature(def, scale); this.scene.add(c.root); c.onStep = p => { if (this.phase === 'pull') { this.fx.dust(p, 3, Math.min(2, def.height * .5)); if (def.height > 1.8 && !def.arms) { this.fx.shake = Math.max(this.fx.shake, .03 * def.height); this.sound.step_(); } } }; return c; }
   private clearActors() {
-    const old = [...this.players, ...(this.foe ? [this.foe] : []), ...this.crowd]; old.forEach(c => c.dispose()); this.players = []; this.foe = undefined; this.crowd = []; this.statues.clear(); this.prize?.removeFromParent(); this.prize = undefined; this.sim = undefined; this.cpu = undefined;
-    const keep = new Set(this.save.players.map((p, i) => profileDef(p, i).id)); old.forEach(c => { if (c.def.id.startsWith('human-p') && !keep.has(c.def.id)) dropGeometry(c.def.id); });
+    this.ticket++; this.party = 0; const old = [...this.players, ...(this.foe ? [this.foe] : []), ...this.crowd]; old.forEach(c => c.dispose()); this.players = []; this.foe = undefined; this.crowd = []; this.statues.clear(); this.prize?.removeFromParent(); this.prize = undefined; this.sim = undefined; this.cpu = undefined;
+    trimGeometry(new Set([...this.save.players.map((p, i) => profileDef(p, i).id), ...this.bodies.map(b => b?.id ?? '')]), 36);
     for (const o of this.rope.objects) o.visible = false;
   }
   /** Besegrade djur blir vänner och hejar från kanten. */
-  private addCrowd(spots: [number, number][], not = '') {
-    const won = ROSTER.filter(a => a.id in this.save.trophies && a.id !== not && animalDef(a.id).height < 2.05).slice(-spots.length);
-    won.forEach((a, i) => { const c = this.actor(animalDef(a.id), a.id === 'mouse' || a.id === 'frog' ? 1.3 : 1); c.yaw = .75; c.place(spots[i][0], spots[i][1], spots[i][0] > 0 ? -1 : 1); this.crowd.push(c); });
+  private addCrowd(spots: [number, number][], not = '', season = -1) {
+    if (this.tier >= 4) return;
+    const fit = ROSTER.filter((a, i) => this.won(i) && a.id !== not && animalDef(a.id).height < 2.05), same = fit.filter(a => a.season === season), my = this.ticket;
+    (same.length >= 2 ? same : fit).slice(-spots.length).forEach((a, i) => { const def = animalDef(a.id); void forge([def], true).then(() => { if (my !== this.ticket) return; const c = this.actor(def, def.height < .6 ? 1.3 : 1); c.yaw = .75; c.place(spots[i][0], spots[i][1], spots[i][0] > 0 ? -1 : 1); this.crowd.push(c); }); });
   }
 
   // ------------------------------------------------------------ match
-  startMatch(idx: number) {
+  async startMatch(idx: number) {
+    const S0 = this.save.players, need = [...(this.mode === 'coop' || (idx < 0 && this.mode === 'duel') ? [0, 1] : [0]).map(i => profileDef(S0[i], i)), idx < 0 ? this.rival() : animalDef(ROSTER[idx].id)];
+    if (!ready(need)) { const my = ++this.ticket; this.phase = 'menu'; this.show(h('div', 'screen wait', h('p', '', idx < 0 ? 'Gör er redo …' : `${cap(ROSTER[idx].the)} är på väg …`))); await forge(need); if (my !== this.ticket) return; }
+    this.beginMatch(idx);
+  }
+  private rival() { return humanDef(Math.min(1, muscleOf(this.save.players[0]) + [.1, .2, .35][this.level]), JANNE); }
+  private beginMatch(idx: number) {
     this.clearActors(); this.fx.shake = 0; const S = this.save.players, duel = idx < 0; this.info = duel ? undefined : ROSTER[idx]; this.lastBeast = '';
-    this.jungle.show('match'); this.jungle.setMood(this.info?.mood ?? 'day');
+    this.jungle.show('match'); this.jungle.setMood(this.info?.mood ?? ROSTER[Math.min(this.next, ROSTER.length - 1)].mood);
     const mk = (i: number) => new Puller(statsOf(S[i]));
     if (duel) {
       this.players = [this.human(0)]; let L = statsOf(S[0]), R: PullerStats;
       if (this.mode === 'duel') { R = statsOf(S[1]); if (this.fair) L = R = { power: 40, grip: 8, end: 8 }; this.foe = this.human(1); }
-      else { R = { ...L, power: L.power * [.78, .98, 1.2][this.level] }; this.foe = this.actor(humanDef(Math.min(1, muscleOf(S[0]) + [.1, .3, .5][this.level]), LOOKS[2], 'cpu'), profileScale(S[0]) + .04); }
+      else { R = { ...L, power: L.power * [.78, .98, 1.2][this.level] }; this.foe = this.actor(this.rival(), profileScale(S[0]) + .04); }
       const r = new Puller(R); this.sim = new TugSim([new Puller(L)], [r]); if (this.mode === 'cpu') this.cpu = new CpuDriver(r, [5.2, 7, 8.8][this.level], [.2, .6, 1][this.level]);
     } else {
       const co = this.mode === 'coop', a = this.info!; this.players = co ? [this.human(0), this.human(1)] : [this.human(0)]; const def = animalDef(a.id); this.foe = this.actor(def); this.foe.yaw = def.height > 3 ? .22 : .32;
       this.sim = new TugSim(co ? [mk(0), mk(1)] : [mk(0)], new Beast({ ...a.ai, strength: a.ai.strength * (co ? COOP_FACTOR : 1) }));
-      this.addCrowd([[-5.2, -3], [-3.4, -3.4], [-1.4, -3.7], [.8, -4]], a.id);
+      this.addCrowd([[-5.2, -3], [-3.4, -3.4], [-1.4, -3.7], [.8, -4]], a.id, a.season); const nx = ROSTER[idx + 1]; if (nx) void forge([animalDef(nx.id)], true);
     }
     this.players.forEach(c => c.place(0, 0, 1)); this.foe!.place(0, 0, -1); for (const o of this.rope.objects) o.visible = true;
     this.placeTeams(); this.frameMatch(); this.buildHud(); this.phase = 'count'; this.count = 3.2; this.sound.click();
@@ -241,7 +253,7 @@ export class Game {
     const duel = !this.info, right = this.mode === 'duel' ? NAMES[1] : this.mode === 'cpu' ? 'Djungel-Janne' : this.info!.name;
     const flag = h('i'), clock = h('div', 'clock num', String(MATCH_TIME)), call = h('div', 'call'); this.hud = { flag, clock, call };
     const left = this.mode === 'coop' ? 'Ni två' : NAMES[0];
-    const el = h('div', 'screen hud', h('div', 'top', h('div', 'names', h('div', '', left, h('small', '', `Kraft ${Math.round(this.sim!.left.reduce((s, p) => s + p.stats.power, 0))}`)), clock, h('div', '', right, h('small', '', duel ? (this.mode === 'duel' ? `Kraft ${Math.round((this.sim!.right as Puller[])[0].stats.power)}` : ['Lätt', 'Normal', 'Svår'][this.level]) : `Kraft ${Math.round((this.sim!.right as Beast).ai.strength)}, ${this.info!.size}`))), h('div', 'tug', flag)), call);
+    const el = h('div', 'screen hud', h('div', 'top', h('div', 'names', h('div', '', left, h('small', '', `Kraft ${fmt(this.sim!.left.reduce((s, p) => s + p.stats.power, 0))}`)), clock, h('div', '', right, h('small', '', duel ? (this.mode === 'duel' ? `Kraft ${fmt((this.sim!.right as Puller[])[0].stats.power)}` : ['Lätt', 'Normal', 'Svår'][this.level]) : `Kraft ${fmt((this.sim!.right as Beast).ai.strength)}, ${this.info!.size}`))), h('div', 'tug', flag)), call);
     this.panels = []; const add = (i: number, cls: string) => { const p = this.panel(i); p.el.className = `pull ${cls}`; el.append(p.el); this.panels.push(p); };
     add(0, 'left'); if (this.mode === 'coop') add(1, 'left second'); if (this.mode === 'duel') add(1, 'right');
     el.append(button('pill corner', () => this.quit(), 'Ge upp (Esc)')); this.show(el); this.esc = () => this.quit();
@@ -270,7 +282,7 @@ export class Game {
           this.lastBeast = key; const v = this.info!.voice, brace = this.mode === 'coop' ? 'Håll emot: S och ↓' : 'Håll emot: S eller ↓';
           if (B.state === 'windup' && B.left === (B.ai.repeat ?? 1)) { this.call(`${B.ai.move}!`, 'warn', 1100, brace); this.sound.roar([v[0], v[1] * .5, v[2]], .25); }
           if (B.state === 'surge') { this.sound.roar(v, .55); this.fx.roar(f.anchorW, -1); this.fx.shake = Math.max(this.fx.shake, .12 + f.def.height * .05); }
-          if (B.state === 'tired') this.call(B.blocked ? 'Snyggt hållet!' : `${this.info!.the[0].toUpperCase()}${this.info!.the.slice(1)} är trött`, 'good', 900, 'Dra nu!');
+          if (B.state === 'tired') this.call(B.blocked ? 'Snyggt hållet!' : `${cap(this.info!.the)} är trött`, 'good', 900, 'Dra nu!');
         }
       }
       this.creak -= dt * (.5 + Math.abs(sim.vel) * 3); if (this.creak < 0) { this.creak = .5 + Math.random(); this.sound.creak(); }
@@ -334,21 +346,60 @@ export class Game {
     if (this.info) {
       const a = this.info, first = won && !(a.id in this.save.trophies); if (won) this.save.trophies[a.id] = Math.min(time, this.save.trophies[a.id] ?? 1e9);
       this.players.forEach((_, i) => { if (won) S[i].wins++; give(i, matchXp(idx, won, first)); });
-      title = won ? 'Vinst!' : 'I leran!'; line = won ? `${a.the[0].toUpperCase()}${a.the.slice(1)} blev besegrad på ${time.toFixed(1).replace('.', ',')} sekunder.` : `${a.fact} Träna och försök igen.`;
-      if (first) { const im = h('img'); im.src = this.goldThumbs[a.id]; im.alt = ''; trophy = h('div', 'trophy', im, h('div', '', h('b', '', 'Ny trofé!'), `Du har vunnit ${a.the}.`)); this.dropPrize(a.id); }
+      title = won ? 'Vinst!' : 'I leran!'; line = won ? `${cap(a.the)} blev besegrad på ${time.toFixed(1).replace('.', ',')} sekunder.` : `${a.fact} Träna och försök igen.`;
+      if (first) { const im = h('img'); im.src = `thumbs/${a.id}-g.webp`; im.alt = ''; trophy = h('div', 'trophy', im, h('div', '', h('b', '', 'Ny trofé!'), `Du har vunnit ${a.the}.`)); this.dropPrize(a.id); }
     } else {
       this.score[won ? 0 : 1]++; const xp = (i: number, w: boolean) => Math.round((w ? 70 : 40) * (1 + S[i].level * .08)); give(0, xp(0, won)); if (this.mode === 'duel') give(1, xp(1, !won));
       title = won ? `${NAMES[0]} vinner` : this.mode === 'duel' ? `${NAMES[1]} vinner` : 'Janne vinner'; line = `Ställning ${this.score[0]} – ${this.score[1]}`;
     }
     this.persist(); if (ups) setTimeout(() => this.sound.level(), 500);
-    const cont = this.info && won && idx + 1 < ROSTER.length ? ROSTER[idx + 1] : undefined;
-    const again = () => { this.sound.click(); this.startMatch(idx); }, main = cont ? () => { this.sound.click(); this.startMatch(idx + 1); } : again;
+    const last = !!this.info && won && idx % PER_SEASON === PER_SEASON - 1 && this.seasonWins(this.info.season) === PER_SEASON, fresh = trophy !== false;
+    const cont = this.info && won && idx + 1 < ROSTER.length && this.isOpen(idx + 1) && !last ? ROSTER[idx + 1] : undefined;
+    const again = () => { this.sound.click(); void this.startMatch(idx); }, final = last && this.info!.season === SEASONS.length - 1, main = last && (fresh || final) ? () => { this.sound.click(); final ? this.victory() : this.seasonGate(this.info!.season + 1); } : cont ? () => { this.sound.click(); void this.startMatch(idx + 1); } : again;
     this.show(h('div', `screen result${won ? '' : ' flip'}`, h('div', 'card', h('h2', '', title), h('p', '', line), trophy, ...rows,
-      h('div', 'foot', button('btn go', main, cont ? `Möt ${cont.the}` : 'Dra igen'), cont && button('btn', again, 'Dra igen'), button('btn', () => { this.sound.click(); this.gym(); }, 'Träna'), button('btn', () => { this.sound.click(); if (this.info) { const m = this.mode; this.home(); this.mode = m; this.ladder(); } else this.home(); }, this.info ? 'Djuren' : 'Meny')))));
+      h('div', 'foot', button('btn go', main, last && final ? 'Till segerfesten' : last && fresh ? `Vidare till ${SEASONS[this.info!.season + 1].short}` : cont ? `Möt ${cont.the}` : 'Dra igen'), (cont || (last && (fresh || final))) && button('btn', again, 'Dra igen'), button('btn', () => { this.sound.click(); this.gym(); }, 'Träna'), button('btn', () => { this.sound.click(); if (this.info) { const m = this.mode; this.home(); this.mode = m; this.ladder(); } else this.home(); }, this.info ? 'Motståndare' : 'Meny')))));
     // vänta lite så att spammade tangenter inte hoppar förbi resultatet
     setTimeout(() => { if (this.phase === 'ending') { this.enter = main; this.esc = () => this.home(); } }, 700);
     const f = won ? this.players[0] : this.foe!, w = won ? 0 : Math.max(0, f.def.height - 1.8); this.look(won ? -.9 : 1.9 + w * .9, 1.1 + w * .3, 8.2 + w * 2.4);
   }
+  /** Porten till nästa tema. */
+  private seasonGate(s: number) {
+    const S = SEASONS[s], first = ROSTER[s * PER_SEASON]; this.phase = 'menu'; this.clearActors(); this.jungle.show('camp'); this.jungle.setMood(S.moods[0]); this.sound.intensity = .2; this.sound.trophy(); void forge([animalDef(first.id)], true);
+    this.campActors(); this.party = 3; this.look(1.1, 1.3, 9);
+    const go = () => { this.sound.click(); this.ladder(s); }; this.show(h('div', 'screen home gate', h('h1', '', S.name, h('small', '', `Tema ${s + 1} av ${SEASONS.length}`)), h('p', 'lead', SEASONS[s - 1].done), h('p', 'lead', S.intro), h('div', 'foot', button('btn go', go, 'Gå in'), button('btn', () => { this.sound.click(); this.home(); }, 'Meny')), this.corner()));
+    setTimeout(() => { if (this.ui.querySelector('.lead')) { this.enter = go; this.esc = () => this.home(); } }, 700);
+  }
+  /** Hela spelet är klarat. */
+  victory() {
+    this.phase = 'menu'; this.clearActors(); this.jungle.show('camp'); this.jungle.setMood('cosmos'); this.sound.intensity = .6; this.sound.win(); setTimeout(() => this.sound.trophy(), 900);
+    this.campActors(); this.party = 1e9; this.look(1.1, 1.3, 8.6); const [a, b] = this.save.players;
+    this.show(h('div', 'screen home gate', h('h1', '', 'Ni klarade spelet!', h('small', '', 'Världens starkaste')), h('p', 'lead', `${SEASONS[2].done} Alla ${ROSTER.length} motståndare står nu som guldstatyer i er samling.`),
+      h('p', 'lead', `Spelare 1 nådde level ${a.level} och spelare 2 level ${b.level}.`), h('div', 'foot', button('btn go', () => { this.sound.click(); this.trophies(2); }, 'Se troféerna'), button('btn', () => { this.sound.click(); this.home(); }, 'Meny')), this.corner())); this.esc = () => this.home();
+  }
+  private campActors() { this.players = [0, 1].map(i => this.human(i)); this.players.forEach((c, i) => { c.yaw = .95 - i * .1; c.place(1.35 + i * 1.35, i * -.35, i ? -1 : 1); }); this.addCrowd([[3.9, -2.6], [.2, -3], [5.6, -3.2], [2.2, -3.6]], '', ROSTER[Math.min(this.next, ROSTER.length - 1)].season); }
+
+  // ------------------------------------------------------------ garderob
+  wardrobe(i: number, keep = false) {
+    this.phase = 'menu'; const p = this.save.players[i], o = outfitOf(p, i);
+    if (!keep) { this.clearActors(); this.jungle.show('camp'); this.sound.intensity = 0; this.look(.35, 1.02, 5.2); }
+    const wear = () => { const my = ++this.ticket, def = profileDef(p, i); void forge([def]).then(() => { if (my !== this.ticket) return; const t = this.players[0]?.t; this.players.forEach(c => c.dispose()); const c = this.human(i); c.yaw = 1.15; c.place(1.45, 0, 1); if (t) c.t = t; this.players = [c]; }); };
+    const set = (x: Partial<Outfit>) => { p.outfit = { ...p.outfit, ...x }; this.persist(); this.sound.click(); const y = this.ui.querySelector('.closet')?.scrollTop ?? 0; this.wardrobe(i, true); this.ui.querySelector('.closet')!.scrollTop = y; };
+    const row = (t: string, ...k: HTMLElement[]) => h('div', 'pick', h('span', '', t), h('div', '', ...k));
+    const opts = <T,>(names: string[], vals: T[], cur: T, f: (v: T) => void) => names.map((n, k) => { const b = button('chip', () => f(vals[k]), n); b.setAttribute('aria-pressed', String(vals[k] === cur)); return b; });
+    const cols = (list: number[], cur: number, f: (v: number) => void) => list.map(c => { const b = button('swatch', () => f(c)); b.style.background = c < 0 ? 'linear-gradient(135deg, #fff 46%, #d8402b 46% 54%, #fff 54%)' : `#${c.toString(16).padStart(6, '0')}`; b.setAttribute('aria-pressed', String(c === cur)); b.title = c < 0 ? 'Inget' : ''; b.setAttribute('aria-label', c < 0 ? 'Inget' : `Färg ${c.toString(16)}`); return b; });
+    const C = [0xe4572e, 0xc4231d, 0xff7ab6, 0xf0b732, 0xffe14a, 0x6fb83c, 0x1f7a4a, 0x1fa3b8, 0x2b5fd0, 0x7a4fb5, 0xf4f1e6, 0x24242b];
+    const badge = (m: string) => { const c = h('canvas'); c.width = c.height = 128; drawMark(c.getContext('2d')!, m, '#2a1c10'); const b = button('chip mark', () => set({ mark: m }), m === 'ingen' ? 'Inget' : c); b.setAttribute('aria-pressed', String(m === o.mark)); b.setAttribute('aria-label', m); return b; };
+    const who = h('div', 'seg', ...NAMES.map((n, k) => { const b = button('', () => { this.sound.click(); this.wardrobe(k, true); }, n); b.setAttribute('aria-pressed', String(k === i)); return b; }));
+    this.show(h('div', 'screen wardrobe', this.corner(() => this.home()), h('div', 'card closet', h('header', '', h('h2', '', 'Garderob'), who),
+      row('Tröja', ...opts(['Linne', 'T-shirt', 'Långärmad'], [0, 1, 2] as Outfit['shirt'][], o.shirt, v => set({ shirt: v }))), row('Tröjfärg', ...cols(C, o.shirtCol, v => set({ shirtCol: v }))),
+      row('Mönster', ...opts(['Slät', 'Randig', 'Prickig', 'Kamouflage', 'Band'], [0, 1, 2, 3, 4] as Outfit['pattern'][], o.pattern, v => set({ pattern: v }))), row('Märke', ...MARKS.map(badge)), row('Mönsterfärg', ...cols(C, o.patCol, v => set({ patCol: v }))),
+      row('Byxor', ...cols([0x5a5436, 0x4d4a5c, 0x24242b, 0x2f4a78, 0x7a2a24, 0x2f6a45, 0xb08a4a, 0xe8e2d2], o.shorts, v => set({ shorts: v }))),
+      row('Frisyr', ...opts(['Taggig', 'Tofs', 'Lång', 'Tuppkam', 'Lockig', 'Skägg'], ['taggig', 'tofs', 'lång', 'tuppkam', 'lockig', 'skägg'] as Hair[], o.hair, v => set({ hair: v }))), row('Hårfärg', ...cols([0x1d1514, 0x4a2a18, 0x7d2f16, 0xb5652a, 0xe2b85a, 0xe9e4da, 0xd8402b, 0x3a7be0, 0x6fc04a, 0xd860b4], o.hairCol, v => set({ hairCol: v }))),
+      row('Hud', ...cols([0xf6cfae, 0xe9a878, 0xd18e63, 0xb0764c, 0x9c6240, 0x74452c, 0x4f2e20], o.skin, v => set({ skin: v }))), row('Pannband', ...cols([-1, 0xffd23f, 0xff7ab6, 0xe4572e, 0x1fa3b8, 0x9be564, 0xf4f1e6, 0x24242b], o.band, v => set({ band: v }))),
+      h('div', 'foot', button('btn go', () => { this.sound.click(); this.home(); }, 'Klar')))));
+    this.esc = () => this.home(); wear();
+  }
+
   private dropPrize(id: string) { const g = statue(animalDef(id), this.gold); this.fitStatue(g, 1.7, 1.5); const o = new THREE.Group(); o.add(g); o.position.set(-.75, 6, 1.1); o.userData.v = 0; this.scene.add(o); this.prize = o; this.sound.trophy(); }
 
   // ------------------------------------------------------------ träning
@@ -401,13 +452,18 @@ export class Game {
 
   // ------------------------------------------------------------ bildruta
   private frame(now: number) { const dt = Math.min(.05, (now - this.last) / 1000 || .016); this.last = now; this.tick(dt); this.adapt(dt); }
-  private slow = 0; private quality = 1;
-  /** Sänker upplösningen stegvis på långsamma datorer. */
-  private adapt(dt: number) { this.slow = Math.max(0, this.slow + (dt > 1 / 42 ? dt : -dt)); if (this.slow > 2.5 && this.quality > .5) { this.quality -= .25; this.slow = 0; this.resize(); } }
+  private slow = 0; private tier = 0;
+  private get quality() { return [1, .75, .5][Math.min(2, this.tier)]; }
+  /** Långsam dator: sänk först upplösningen, sedan skuggorna och till sist publiken. */
+  private adapt(dt: number) {
+    if (document.hidden || !document.hasFocus()) { this.slow = 0; return; }
+    this.slow = Math.max(0, this.slow + (dt > 1 / 42 ? dt : -dt)); if (this.slow < 2.5 || this.tier >= 4) return;
+    this.tier++; this.slow = 0; this.resize(); this.jungle.sun.castShadow = this.tier < 3; if (this.tier === 4) { this.crowd.forEach(c => c.dispose()); this.crowd = []; }
+  }
   tick(dt: number) {
     if (this.phase === 'count' || this.phase === 'pull' || this.phase === 'ending') this.stepMatch(dt);
     else if (this.phase === 'drill') this.stepDrill(dt);
-    else { this.cheer = Math.max(0, this.cheer - dt); for (const c of [...this.players, ...this.crowd]) c.update(dt, drive({ pose: this.cheer > 0 ? 'win' : 'idle' })); if (this.foe) this.foe.update(dt, drive()); }
+    else { if (this.party > 0 && this.phase === 'menu') { this.party -= dt; this.cheer = .3; if (Math.random() < dt * 1.4) this.fx.confetti(1 + Math.random() * 3); } this.cheer = Math.max(0, this.cheer - dt); for (const c of [...this.players, ...this.crowd]) c.update(dt, drive({ pose: this.cheer > 0 ? 'win' : 'idle' })); if (this.foe) this.foe.update(dt, drive()); }
     if (this.prize) { const p = this.prize; p.userData.v -= 16 * dt; p.position.y += p.userData.v * dt; if (p.position.y < 0) { p.position.y = 0; if (p.userData.v < -2) { this.fx.dust(p.position, 14, 1.3); this.fx.spark(new THREE.Vector3(p.position.x, .8, 1.2)); this.fx.shake = .25; this.sound.count(); } p.userData.v *= -.32; } p.rotation.y = Math.sin(now() * .8) * .35; if (Math.random() < dt * 5) this.fx.spark(new THREE.Vector3(p.position.x + (Math.random() - .5) * 1.2, .3 + Math.random(), 1.5), 0xfff0b0, 1); }
     this.statues.children.forEach((g, i) => { g.rotation.y = Math.PI + .5 + Math.sin(now() * .5 + i) * .12; });
     this.jungle.update(dt); this.fx.update(dt, this.renderer.domElement.height);
@@ -418,3 +474,4 @@ export class Game {
   }
 }
 const now = () => performance.now() / 1000;
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);

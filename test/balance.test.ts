@@ -45,7 +45,7 @@ describe('match', () => {
   });
   it('nybörjare slår musen men inte elefanten', () => {
     expect(play(newProfile(), 0, 7, false, 1).won).toBe(true);
-    expect(play(newProfile(), 11, 12, true, 1).won).toBe(false);
+    expect(play(newProfile(), 23, 12, true, 1).won).toBe(false);
   });
   it('duell mellan två lika datorer avgörs', () => {
     const a = new Puller(statsOf(newProfile())), b = new Puller(statsOf(newProfile()));
@@ -72,16 +72,17 @@ describe('träningspass', () => {
 });
 
 describe('balans', () => {
-  for (const [label, rate, smart, train, max] of [['barn, 6 tryck/s', 6, false, .5, 110], ['van, 9 tryck/s', 9, true, .8, 55]] as const) {
-    it(`${label} kan klara hela stegen på rimlig tid`, () => {
+  for (const [label, rate, smart, train, max] of [['barn, 6 tryck/s', 6, false, .5, 330], ['van, 9 tryck/s', 9, true, .8, 230]] as const) {
+    it(`${label} kan klara alla tre teman på rimlig tid`, () => {
       const p = newProfile(); let acts = 0; const log: string[] = []; const plan: StatId[] = ['str', 'str', 'end', 'str', 'grip'];
       let k = 0;
       ROSTER.forEach((a, i) => {
+        if (i % 24 === 0) log.push(`-- tema ${a.season + 1}, efter ${acts} aktiviteter`);
         let tries = 0, trains = 0;
         for (;;) {
           const r = play(p, i, rate, smart, 10 + i * 7 + tries); acts++; tries++;
           addXp(p, matchXp(i, r.won, true));
-          if (r.won) { log.push(`${a.name.padEnd(11)} försök ${tries} pass ${trains} tid ${r.time.toFixed(0)}s lvl ${p.level} kraft ${powerOf(p).toFixed(0)}/${a.ai.strength}`); break; }
+          if (r.won) { log.push(`${a.name.padEnd(11)} försök ${tries} pass ${trains} tid ${r.time.toFixed(0)}s lvl ${p.level} str ${p.stats.str} kraft ${powerOf(p).toFixed(0)}/${a.ai.strength.toFixed(0)}`); break; }
           applyTraining(p, plan[k++ % 5], train); trains++; acts++;
           if (tries > 60) throw new Error('fastnade vid ' + a.name + '\n' + log.join('\n'));
         }

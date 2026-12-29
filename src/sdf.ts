@@ -11,8 +11,13 @@ export interface Prim {
   a?: V3; b?: V3; ra?: number; rb?: number;
   /** pälslängd, ersätter figurens standard */
   fur?: number;
+  /** egenlysande, 0..1 */
+  glow?: number;
+  /** människans delar, färgas i shadern: 0 bål, 1 arm, 2 ben, 3 hår och skor */
+  part?: 0 | 1 | 2 | 3;
 }
 /** Sätter pälslängd på en form. */
+export const glowing = (p: Prim, glow = 1): Prim => ({ ...p, glow });
 export const furry = (p: Prim, fur: number): Prim => ({ ...p, fur });
 export type Paint = (p: THREE.Vector3, n: THREE.Vector3, col: THREE.Color, bone: string) => void;
 
@@ -126,7 +131,7 @@ export function buildMesh(src: Prim[], boneIndex: Map<string, number>, res: numb
 
   const N = pos.length / 3;
   const nor = new Float32Array(N * 3), colr = new Float32Array(N * 3), si = new Uint16Array(N * 4), sw = new Float32Array(N * 4);
-  const flow = new Float32Array(N * 3), furA = new Float32Array(N * 2), names = [...boneIndex.keys()], Fl = new THREE.Vector3(), F1 = new THREE.Vector3(), rAo = [0.025, 0.07, 0.15].map(r => r * look.height);
+  const flow = new Float32Array(N * 3), furA = new Float32Array(N * 3), partA = src.some(p => p.part !== undefined) ? new Float32Array(N * 4) : undefined, names = [...boneIndex.keys()], Fl = new THREE.Vector3(), F1 = new THREE.Vector3(), rAo = [0.025, 0.07, 0.15].map(r => r * look.height);
   const P = new THREE.Vector3(), Nn = new THREE.Vector3(), Cc = new THREE.Color();
   const ds = new Float32Array(prims.length), bw = new Float32Array(boneIndex.size), e = h * 0.6, cs = h * 0.55;
   for (let i = 0; i < N; i++) {
@@ -138,10 +143,10 @@ export function buildMesh(src: Prim[], boneIndex: Map<string, number>, res: numb
     nor[i * 3] = Nn.x; nor[i * 3 + 1] = Nn.y; nor[i * 3 + 2] = Nn.z;
     let dm = 1e9, own = 0;
     for (let q = 0; q < prims.length; q++) { ds[q] = dist(prims[q], x, y, z); if (ds[q] < dm) { dm = ds[q]; own = q; } }
-    Cc.setRGB(0, 0, 0); let tw = 0, fur = 0; bw.fill(0);
+    Cc.setRGB(0, 0, 0); let tw = 0, fur = 0, gl = 0; bw.fill(0);
     for (let q = 0; q < prims.length; q++) {
       const w = Math.exp(-(ds[q] - dm) / cs);
-      if (w > 0.001) { const c = src[q].color; Cc.r += c.r * w; Cc.g += c.g * w; Cc.b += c.b * w; tw += w; fur += w * (src[q].fur ?? look.fur); }
+      if (w > 0.001) { const c = src[q].color; Cc.r += c.r * w; Cc.g += c.g * w; Cc.b += c.b * w; tw += w; fur += w * (src[q].fur ?? look.fur); gl += w * (src[q].glow ?? 0); if (partA && src[q].part !== undefined) partA[i * 4 + src[q].part!] += w; }
       const bi = boneIndex.get(src[q].bone)!;
       bw[bi] = Math.max(bw[bi], Math.exp(-(ds[q] - dm) / smooth));
     }
@@ -155,7 +160,7 @@ export function buildMesh(src: Prim[], boneIndex: Map<string, number>, res: numb
     // pälsens riktning, blandad mellan skelettdelar
     Fl.set(0, 0, 0); for (let b = 0; b < bw.length; b++) if (bw[b] > 0.02) { look.flow(P, names[b], F1); Fl.addScaledVector(F1.normalize(), bw[b]); }
     Fl.addScaledVector(Nn, -Fl.dot(Nn)); if (Fl.lengthSq() < 1e-5) Fl.set(-Nn.y, Nn.x, 0.01); Fl.normalize();
-    flow[i * 3] = Fl.x; flow[i * 3 + 1] = Fl.y; flow[i * 3 + 2] = Fl.z; furA[i * 2] = fur / tw;
+    flow[i * 3] = Fl.x; flow[i * 3 + 1] = Fl.y; flow[i * 3 + 2] = Fl.z; furA[i * 3] = fur / tw; furA[i * 3 + 2] = gl / tw; if (partA) for (let q = 0; q < 4; q++) partA[i * 4 + q] /= tw;
     let sum = 0;
     for (let s4 = 0; s4 < 4; s4++) {
       let best = 0; for (let b = 1; b < bw.length; b++) if (bw[b] > bw[best]) best = b;
@@ -164,26 +169,27 @@ export function buildMesh(src: Prim[], boneIndex: Map<string, number>, res: numb
     for (let s4 = 0; s4 < 4; s4++) sw[i * 4 + s4] /= sum;
   }
   const g = new THREE.BufferGeometry();
+  const core = idx.length;
   // pälstestar som bryter siluetten: smala blad som ärver färg och benvikter
-  const cand: number[] = []; for (let i = 0; i < N; i++) if (furA[i * 2] > 0.004) cand.push(i);
+  const cand: number[] = []; for (let i = 0; i < N; i++) if (furA[i * 3] > 0.004) cand.push(i);
   const M = Math.min(look.tufts ?? 5200, Math.floor(cand.length * 0.6)), T = N + M * 5, grow = <A extends Float32Array | Uint16Array>(a: A, w: number): A => { const o = new (a.constructor as new (n: number) => A)(T * w); o.set(a as never); return o; };
-  const p2 = grow(new Float32Array(pos), 3), n2 = grow(nor, 3), c2 = grow(colr, 3), s2 = grow(si, 4), w2 = grow(sw, 4), f2 = grow(flow, 3), u2 = grow(furA, 2);
+  const p2 = grow(new Float32Array(pos), 3), n2 = grow(nor, 3), c2 = grow(colr, 3), s2 = grow(si, 4), w2 = grow(sw, 4), f2 = grow(flow, 3), u2 = grow(furA, 3), pt = partA && grow(partA, 4);
   let sd = 9; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647, D = new THREE.Vector3(), Si = new THREE.Vector3(), Q = new THREE.Vector3();
   for (let m = 0; m < M; m++) {
-    const i = cand[Math.floor(rnd() * cand.length)], long = Math.min(1, furA[i * 2] / (look.height * 0.07)), len = furA[i * 2] * (0.7 + 0.7 * rnd()), wd = Math.min(len * (0.11 + 0.05 * long), h * 1.4) * (0.7 + 0.6 * rnd()), v0 = N + m * 5, tone = 1 + (rnd() - 0.5) * (0.12 + 0.2 * long);
+    const i = cand[Math.floor(rnd() * cand.length)], long = Math.min(1, furA[i * 3] / (look.height * 0.07)), len = furA[i * 3] * (0.7 + 0.7 * rnd()), wd = Math.min(len * (0.11 + 0.05 * long), h * 1.4) * (0.7 + 0.6 * rnd()), v0 = N + m * 5, tone = 1 + (rnd() - 0.5) * (0.12 + 0.2 * long);
     Nn.fromArray(nor, i * 3); Fl.fromArray(flow, i * 3); Si.crossVectors(Nn, Fl); D.copy(Fl).addScaledVector(Nn, (0.16 + 0.12 * long) + 0.26 * rnd()).addScaledVector(Si, (rnd() - 0.5) * 0.6).normalize(); Si.crossVectors(Nn, D).normalize(); P.fromArray(pos, i * 3).addScaledVector(Nn, -h * 0.25);
     for (let q = 0; q < 5; q++) {
       const t = q < 2 ? 0 : q < 4 ? 0.5 : 1, side = q === 4 ? 0 : (q % 2 ? 1 : -1) * wd * (t ? 0.8 : 1), v = v0 + q, k = tone * (0.92 - 0.06 * long + (0.14 + 0.2 * long) * t);
       Q.copy(P).addScaledVector(D, len * t).addScaledVector(Nn, -len * 0.26 * t * t).addScaledVector(Si, side);
       p2.set([Q.x, Q.y, Q.z], v * 3); n2.set([Nn.x, Nn.y, Nn.z], v * 3); f2.set([Fl.x, Fl.y, Fl.z], v * 3); c2.set([colr[i * 3] * k, colr[i * 3 + 1] * k, colr[i * 3 + 2] * k], v * 3);
-      u2.set([furA[i * 2], 0.15 + 0.85 * t], v * 2); for (let e4 = 0; e4 < 4; e4++) { s2[v * 4 + e4] = si[i * 4 + e4]; w2[v * 4 + e4] = sw[i * 4 + e4]; }
+      u2.set([furA[i * 3], 0.15 + 0.85 * t, furA[i * 3 + 2]], v * 3); if (pt) for (let e4 = 0; e4 < 4; e4++) pt[v * 4 + e4] = partA![i * 4 + e4]; for (let e4 = 0; e4 < 4; e4++) { s2[v * 4 + e4] = si[i * 4 + e4]; w2[v * 4 + e4] = sw[i * 4 + e4]; }
     }
     for (const [a, b, c] of [[0, 1, 2], [1, 3, 2], [2, 3, 4]]) idx.push(v0 + a, v0 + b, v0 + c, v0 + a, v0 + c, v0 + b);
   }
   g.setAttribute('position', new THREE.BufferAttribute(p2, 3)); g.setAttribute('normal', new THREE.BufferAttribute(n2, 3)); g.setAttribute('color', new THREE.BufferAttribute(c2, 3));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(s2, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(w2, 4));
-  g.setAttribute('aFlow', new THREE.BufferAttribute(f2, 3)); g.setAttribute('aFur', new THREE.BufferAttribute(u2, 2));
-  g.setIndex(idx);
+  g.setAttribute('aFlow', new THREE.BufferAttribute(f2, 3)); g.setAttribute('aFur', new THREE.BufferAttribute(u2, 3)); if (pt) g.setAttribute('aPart', new THREE.BufferAttribute(pt, 4));
+  g.setIndex(idx); g.userData.core = core;
   return g;
 }
 

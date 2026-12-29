@@ -6,7 +6,10 @@ export const STAT_INFO: Record<StatId, { name: string; desc: string }> = {
   end: { name: 'Uthållighet', desc: 'Du orkar spamma längre' },
 };
 
+import type { Outfit } from './human';
+
 export interface Profile {
+  outfit?: Partial<Outfit>;
   level: number;
   xp: number;
   stats: Record<StatId, number>;
@@ -21,7 +24,7 @@ export interface Save {
   muted: boolean;
 }
 
-export const MAX_LEVEL = 60;
+export const MAX_LEVEL = 99;
 export const STAT_NEED = 100;
 
 export const newProfile = (): Profile => ({
@@ -34,12 +37,16 @@ export const xpNeed = (level: number) => 80 + 22 * (level - 1);
 /** Dragkraft – samma skala som djurens styrka. */
 export const powerOf = (p: Profile) => 10 * Math.pow(1.07, p.stats.str - 1) * Math.pow(1.06, p.level - 1);
 /** 0..1, hur muskulös kroppen ser ut. */
-export const muscleOf = (p: Profile) =>
-  Math.min(1, (p.level - 1) / 26 * 0.6 + (p.stats.str + p.stats.grip * 0.4 - 1.4) / 34 * 0.55);
+export const muscleOf = (p: Profile) => {
+  // växer snabbt i början och sedan långsammare, så att kroppen förändras genom alla tre teman
+  const x = (p.level - 1) / 26 * 0.6 + (p.stats.str + p.stats.grip * 0.4 - 1.4) / 34 * 0.55;
+  return x < 0.45 ? x : 0.45 + 0.55 * (1 - Math.exp(-(x - 0.45) / 0.9));
+};
+export const fmt = (n: number) => Math.round(n).toLocaleString('sv-SE');
 
 const TITLES: [number, string][] = [
   [1, 'Spinkis'], [3, 'Nybörjare'], [5, 'Repdragare'], [8, 'Djungelkämpe'], [11, 'Muskelknutte'],
-  [14, 'Björntämjare'], [18, 'Djungelns skräck'], [22, 'Titan'], [27, 'Urkraft'], [34, 'Legend'], [45, 'Halvgud'],
+  [14, 'Björntämjare'], [18, 'Djungelns skräck'], [22, 'Titan'], [27, 'Urkraft'], [34, 'Legend'], [42, 'Dinotämjare'], [50, 'Jättedräpare'], [58, 'Monstermästare'], [68, 'Halvgud'], [80, 'Odödlig'],
 ];
 export const titleOf = (level: number) => TITLES.filter(([l]) => l <= level).at(-1)![1];
 

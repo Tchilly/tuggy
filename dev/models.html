@@ -3,7 +3,7 @@
 // Utvecklingsvy: /dev/models.html?ids=lion,trex&pose=pull&side=1
 import * as THREE from 'three';
 import { Creature, drive } from '/src/creature.ts';
-import { animalDef } from '/src/animals.ts';
+import { animalDef } from '/src/creatures.ts';
 import { humanDef, LOOKS } from '/src/human.ts';
 import { ROSTER } from '/src/roster.ts';
 const q = new URLSearchParams(location.search), ids = (q.get('ids') ?? ROSTER.map(r => r.id).join()).split(','), pose = q.get('pose') ?? 'idle';
@@ -11,10 +11,10 @@ const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, in
 const cols = Math.ceil(Math.sqrt(ids.length * innerWidth / innerHeight / 1.4)), rows = Math.ceil(ids.length / cols);
 const views = ids.map(id => { const s = new THREE.Scene(); s.background = new THREE.Color(0x9fc28a); s.add(new THREE.HemisphereLight(0xdfefff, 0x6a7a40, 1.8)); const l = new THREE.DirectionalLight(0xfff0d0, 3); l.position.set(3, 6, 5); s.add(l);
   const t0 = performance.now(); let def; if (/^h\d/.test(id)) { const [i, m] = id.slice(1).split(':'); def = humanDef(+m, LOOKS[i], 'v' + i); } else def = animalDef(id);
-  const c = new Creature(def); console.log(id, (performance.now() - t0).toFixed(0) + 'ms', c.mesh.geometry.attributes.position.count); c.place(0, 0, q.get('face') === 'r' ? 1 : -1); s.add(c.root);
+  const c = new Creature(def); const lab=document.createElement('div');lab.textContent=id;lab.style.cssText='position:absolute;font:700 13px sans-serif;color:#122';const ix=ids.indexOf(id);lab.style.left=(ix%cols)*innerWidth/cols+6+'px';lab.style.top=Math.floor(ix/cols)*innerHeight/rows+4+'px';document.body.append(lab);console.log(id, (performance.now() - t0).toFixed(0) + 'ms', c.mesh.geometry.attributes.position.count); c.place(0, 0, q.get('face') === 'r' ? 1 : -1); s.add(c.root);
   const g = new THREE.Mesh(new THREE.CircleGeometry(def.height * 3, 40), new THREE.MeshStandardMaterial({ color: 0x7c9c55 })); g.rotation.x = -Math.PI / 2; s.add(g);
   const b = new THREE.Box3().setFromObject(new THREE.Mesh(c.mesh.geometry)); const len = Math.max(b.max.x - b.min.x, def.height * 1.2); const cam = new THREE.PerspectiveCamera(30, 1, .01, 100); const cx = (q.get('face') === 'r' ? 1 : -1) * (b.max.x + b.min.x) / 2; const asp = (innerWidth / cols) / (innerHeight / rows); const D = Math.max(def.height * 2.3, len * 2.1 / asp) * (+q.get('z') || 1); cam.position.set(cx, def.height * .75, D); cam.lookAt(cx, def.height * .48, 0); return { s, c, cam }; });
 let t = 0; const step = dt => { t += dt; for (const v of views) v.c.update(dt, drive({ pose, effort: pose === 'pull' ? 1 : 0, surge: +(q.get('surge') ?? 0), a: +(q.get('a') ?? 0), b: +(q.get('b') ?? 0) })); };
 for (let i = 0; i < 60; i++) step(1 / 60);
-const draw = () => { step(1 / 60); r.setScissorTest(true); views.forEach((v, i) => { const w = innerWidth / cols, h = innerHeight / rows, x = (i % cols) * w, y = innerHeight - (Math.floor(i / cols) + 1) * h; r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); v.cam.aspect = w / h; v.cam.updateProjectionMatrix(); r.render(v.s, v.cam); }); requestAnimationFrame(draw); }; draw();
+const draw = () => { step(1 / 60); r.setScissorTest(true); views.forEach((v, i) => { const w = innerWidth / cols, h = innerHeight / rows, x = (i % cols) * w, y = innerHeight - (Math.floor(i / cols) + 1) * h; r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); v.cam.aspect = w / h; v.cam.updateProjectionMatrix(); r.render(v.s, v.cam); }); if(!q.has('still'))requestAnimationFrame(draw); }; draw(); if(q.has('still'))requestAnimationFrame(draw); document.title='klar';
 </script>
