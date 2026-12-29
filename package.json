@@ -1,0 +1,50 @@
+{
+  "name": "tuggy",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "exe": "npm run build && electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "@fontsource-variable/nunito": "^6.0.1",
+    "@fontsource/lilita-one": "^6.0.0",
+    "@types/three": "^0.188.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "main": "desktop/main.cjs",
+  "description": "Tuggy – djungelns dragkamp",
+  "author": "Tuggy",
+  "build": {
+    "appId": "se.tuggy.game",
+    "productName": "Tuggy",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "dist/**",
+      "desktop/main.cjs"
+    ],
+    "electronLanguages": [
+      "sv",
+      "en-US"
+    ],
+    "compression": "normal",
+    "win": {
+      "icon": "desktop/icon.png"
+    },
+    "portable": {
+      "artifactName": "Tuggy.exe"
+    }
+  }
+}
